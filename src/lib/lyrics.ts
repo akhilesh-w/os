@@ -31,10 +31,13 @@ function cacheKey(track: Track): string {
 export function parseLrc(lrc: string): LyricLine[] {
   const lines: LyricLine[] = [];
   for (const raw of lrc.split('\n')) {
-    const m = raw.match(/^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
-    if (!m) continue;
-    const time = parseInt(m[1], 10) * 60 + parseFloat(m[2]);
-    lines.push({ time, text: m[3].trim() });
+    // A line may carry several timestamps (a repeated chorus): one entry each.
+    const head = raw.match(/^\s*(?:\[\d+:\d+(?:\.\d+)?\]\s*)+/);
+    if (!head) continue;
+    const text = raw.slice(head[0].length).trim();
+    for (const [, mm, ss] of head[0].matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)) {
+      lines.push({ time: parseInt(mm, 10) * 60 + parseFloat(ss), text });
+    }
   }
   return lines.sort((a, b) => a.time - b.time);
 }

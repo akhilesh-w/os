@@ -6,7 +6,9 @@ import { useWindowId } from '../components/Window';
 import { playClick } from '../lib/sounds';
 import { PLAYLIST } from '../lib/music';
 import { POSTS } from '../lib/posts';
+import { PROJECTS } from '../lib/projects';
 import { useWindowCommands } from '../lib/windowCommands';
+import { usePhotosStore, photoNames } from '../store/photosStore';
 
 interface Entry {
   name: string;
@@ -27,14 +29,7 @@ interface Location {
   getEntries: () => Entry[];
 }
 
-const PROJECTS: Entry[] = [
-  { name: 'akhileshw.xyz', kind: 'website', size: '124K', icon: 'folder', url: 'https://akhileshw.xyz' },
-  { name: 'dotfiles', kind: 'repo', size: '18K', icon: 'folder', url: 'https://github.com/akhilesh-w/dotfiles' },
-  { name: 'log', kind: 'notebook', size: '8K', icon: 'document', url: 'https://github.com/akhilesh-w/log' },
-  { name: 'sites', kind: 'repo', size: '32K', icon: 'folder', url: 'https://github.com/akhilesh-w/sites' },
-  { name: 'gemini-design-plugin', kind: 'plugin', size: '46K', icon: 'folder', url: 'https://github.com/akhilesh-w/gemini-design-plugin' },
-  { name: 'epoch', kind: 'app', size: '54K', icon: 'folder', url: 'https://github.com/akhilesh-w/epoch' },
-];
+const PROJECT_ENTRIES: Entry[] = PROJECTS.map(({ name, kind, size, icon, url }) => ({ name, kind, size, icon, url }));
 
 const DOCUMENTS: Entry[] = POSTS.map(p => ({
   name: `${p.title}.txt`,
@@ -57,6 +52,7 @@ const MAC_HD: Entry[] = [
   { name: 'Desktop', kind: 'folder', size: '—', icon: 'folder-desktop', navigateTo: 'desktop' },
   { name: 'Documents', kind: 'folder', size: '—', icon: 'folder-docs', navigateTo: 'documents' },
   { name: 'Music', kind: 'folder', size: '—', icon: 'folder-music', navigateTo: 'music' },
+  { name: 'Pictures', kind: 'folder', size: '—', icon: 'folder-desktop', navigateTo: 'pictures' },
   { name: 'Projects', kind: 'folder', size: '—', icon: 'folder-projects', navigateTo: 'projects' },
   { name: 'Trash', kind: 'folder', size: '0K', icon: 'trash', navigateTo: 'trash' },
 ];
@@ -81,13 +77,27 @@ function applicationEntries(): Entry[] {
   }));
 }
 
+function pictureEntries(): Entry[] {
+  const { photos } = usePhotosStore.getState();
+  const names = photoNames(photos);
+  return [...photos].reverse().map(p => ({
+    name: names.get(p.id) ?? p.id,
+    kind: 'JPEG image',
+    size: `${Math.max(1, Math.ceil(p.size / 1024))}K`,
+    icon: 'document',
+    appId: 'photo-booth',
+    openParams: { photoId: p.id },
+  }));
+}
+
 const LOCATIONS: Location[] = [
   { id: 'mac-hd', label: 'Macintosh HD', icon: 'macHD', section: 'devices', getEntries: () => MAC_HD },
   { id: 'desktop', label: 'Desktop', icon: 'folder-desktop', section: 'favorites', getEntries: () => DESKTOP },
-  { id: 'projects', label: 'Projects', icon: 'folder-projects', section: 'favorites', getEntries: () => PROJECTS },
+  { id: 'projects', label: 'Projects', icon: 'folder-projects', section: 'favorites', getEntries: () => PROJECT_ENTRIES },
   { id: 'applications', label: 'Applications', icon: 'launcher', section: 'favorites', getEntries: applicationEntries },
   { id: 'documents', label: 'Documents', icon: 'folder-docs', section: 'favorites', getEntries: () => DOCUMENTS },
   { id: 'music', label: 'Music', icon: 'folder-music', section: 'favorites', getEntries: musicEntries },
+  { id: 'pictures', label: 'Pictures', icon: 'folder-desktop', section: 'favorites', getEntries: pictureEntries },
   { id: 'trash', label: 'Trash', icon: 'trash', section: 'favorites', getEntries: () => [] },
 ];
 
@@ -128,11 +138,17 @@ export default function Finder() {
   }, [params]);
 
   const location = LOCATIONS.find(l => l.id === currentLocId) ?? LOCATIONS[0];
+  // Pictures is the one live folder: its entries come from Photo Booth's store.
+  const photos = usePhotosStore(s => s.photos);
+  const showsPictures = location.id === 'pictures';
+  useEffect(() => {
+    if (showsPictures) usePhotosStore.getState().hydrate();
+  }, [showsPictures]);
   const entries = useMemo(() => {
     const all = location.getEntries();
     const q = query.trim().toLowerCase();
     return q ? all.filter(e => e.name.toLowerCase().includes(q)) : all;
-  }, [location, query]);
+  }, [location, query, photos]);
 
   useEffect(() => {
     if (windowId) setWindowTitle(windowId, location.label);
@@ -145,9 +161,8 @@ export default function Finder() {
     useWindowCommands.getState().set(windowId, {
       view: viewMode,
       setView: setViewMode,
-      newDocument: () => openWindow('finder'),
+      newDocument: () => openWindow('finder', { windowKey: `finder-${Date.now()}` }),
       newDocumentLabel: 'New Finder Window',
-      newDocumentShortcut: '⌘N',
     });
     return () => useWindowCommands.getState().clear(windowId);
   }, [windowId, viewMode, openWindow]);
@@ -169,7 +184,7 @@ export default function Finder() {
   const devices = LOCATIONS.filter(l => l.section === 'devices');
 
   return (
-    <div className="flex flex-col h-full" style={{ background: 'var(--plat-white)', fontFamily: 'var(--font-geneva)' }}>
+    <div className="finder flex flex-col h-full" style={{ background: 'var(--plat-white)', fontFamily: 'var(--font-geneva)' }}>
       {/* Toolbar */}
       <div
         className="flex items-center shrink-0 px-2"
@@ -183,6 +198,7 @@ export default function Finder() {
         <ViewToggle value={viewMode} onChange={setViewMode} />
         <div style={{ width: 1, height: 16, background: 'var(--plat-500)' }} />
         <span
+          className="finder-loc-label"
           style={{
             fontFamily: 'var(--font-chicago)',
             fontSize: 12,
@@ -192,6 +208,17 @@ export default function Finder() {
         >
           {location.label}
         </span>
+        {/* Narrow windows: the sidebar folds into a pop-up menu. */}
+        <select
+          className="finder-loc-select chrome-outset"
+          value={currentLocId}
+          onChange={e => navigateTo(e.target.value)}
+          aria-label="Location"
+        >
+          {[...devices, ...favorites].map(loc => (
+            <option key={loc.id} value={loc.id}>{loc.label}</option>
+          ))}
+        </select>
         <input
           type="text"
           value={query}
@@ -201,6 +228,7 @@ export default function Finder() {
           style={{
             marginLeft: 'auto',
             width: 130,
+            minWidth: 0,
             height: 18,
             padding: '0 5px',
             background: 'var(--plat-white)',
@@ -214,7 +242,7 @@ export default function Finder() {
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar */}
         <aside
-          className="shrink-0 overflow-auto"
+          className="finder-sidebar shrink-0 overflow-auto"
           style={{
             width: 140,
             background: 'var(--plat-100)',
@@ -392,7 +420,7 @@ function SidebarItem({
         outline: 'none',
       }}
     >
-      <PixelIcon name={location.icon} size={14} />
+      <PixelIcon name={location.icon} size={16} />
       <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {location.label}
       </span>
@@ -455,8 +483,8 @@ function IconView({
             >
               <PixelIcon
                 name={entry.icon}
-                size={36}
-                style={isSelected ? { color: 'var(--plat-white)' } : undefined}
+                size={32}
+                selected={isSelected}
               />
             </div>
             <span
@@ -537,8 +565,8 @@ function ListView({
           >
             <PixelIcon
               name={entry.icon}
-              size={18}
-              style={isSelected ? { color: 'var(--plat-white)' } : undefined}
+              size={16}
+              selected={isSelected}
             />
             <span style={{ flex: 1, fontWeight: 500 }}>{entry.name}</span>
             <span style={{ width: 70, textAlign: 'right', color: isSelected ? 'var(--plat-select-fg)' : 'var(--plat-700)' }}>

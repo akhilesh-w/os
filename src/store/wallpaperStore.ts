@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { indexById, isRecord, sanitizedMerge } from '../lib/safe';
 
 export interface Wallpaper {
   id: string;
@@ -8,7 +9,34 @@ export interface Wallpaper {
   style: CSSProperties;
 }
 
+// 480x300 dithered 256-color-style desktop pictures, scaled up with crisp
+// pixels so they share the icons' pixel grid.
+function pictureStyle(url: string, fallback: string): CSSProperties {
+  return {
+    backgroundColor: fallback,
+    backgroundImage: `url(${url})`,
+    backgroundSize: 'cover',
+    backgroundPosition: 'center bottom',
+    imageRendering: 'pixelated',
+  };
+}
+
 export const WALLPAPERS: Wallpaper[] = [
+  {
+    id: 'dusk',
+    name: 'Dusk',
+    style: pictureStyle('/wallpapers/dusk.png', '#33246b'),
+  },
+  {
+    id: 'aurora',
+    name: 'Aurora',
+    style: pictureStyle('/wallpapers/aurora.png', '#0b1233'),
+  },
+  {
+    id: 'bondi-glow',
+    name: 'Bondi Glow',
+    style: pictureStyle('/wallpapers/bondi-glow.png', '#0f4c75'),
+  },
   {
     id: 'stippled-gray',
     name: 'Stippled Gray',
@@ -217,7 +245,7 @@ export const WALLPAPERS: Wallpaper[] = [
   },
 ];
 
-const WALLPAPERS_BY_ID = Object.fromEntries(WALLPAPERS.map(w => [w.id, w]));
+const WALLPAPERS_BY_ID = indexById(WALLPAPERS);
 
 export function getWallpaper(id: string): Wallpaper {
   return WALLPAPERS_BY_ID[id] ?? WALLPAPERS[0];
@@ -231,9 +259,20 @@ interface WallpaperStore {
 export const useWallpaperStore = create<WallpaperStore>()(
   persist(
     set => ({
-      currentId: 'stippled-gray',
-      setCurrent: id => set({ currentId: id }),
+      currentId: 'dusk',
+      setCurrent: id => set({ currentId: getWallpaper(id).id }),
     }),
-    { name: 'os.akhileshw.xyz:wallpaper:v1' }
+    {
+      name: 'os.akhileshw.xyz:wallpaper:v1',
+      // v1: Dusk replaced Stippled Gray as the default. Persist saved the old
+      // default for every past visitor whether or not they chose it, so move
+      // anyone still on it to the new default once.
+      version: 1,
+      migrate: (persisted, version) =>
+        version < 1 && isRecord(persisted) && persisted.currentId === 'stippled-gray'
+          ? { ...persisted, currentId: 'dusk' }
+          : persisted,
+      merge: sanitizedMerge<WallpaperStore>(p => (typeof p.currentId === 'string' ? { currentId: getWallpaper(p.currentId).id } : {})),
+    }
   )
 );

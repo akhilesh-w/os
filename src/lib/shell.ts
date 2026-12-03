@@ -26,6 +26,9 @@ export interface ShellState {
   lastExitCode: number;
   hostname: string;
   user: string;
+  /** Side effects for the Terminal UI to carry out after the line runs. */
+  clearRequested?: boolean;
+  resetRequested?: boolean;
 }
 
 export interface CmdResult {
@@ -42,13 +45,18 @@ export interface CmdContext {
 
 type CmdHandler = (ctx: CmdContext) => CmdResult;
 
+/** Null-prototype record: user-chosen keys (`constructor`, `__proto__`) stay ordinary entries. */
+function dict<T>(init: Record<string, T>): Record<string, T> {
+  return Object.assign(Object.create(null) as Record<string, T>, init);
+}
+
 const ok = (stdout = ''): CmdResult => ({ stdout, stderr: '', code: 0 });
 const err = (stderr: string, code = 1, stdout = ''): CmdResult => ({ stdout, stderr, code });
 
 export function makeShell(vfs: VFS): ShellState {
   return {
     vfs,
-    env: {
+    env: dict({
       USER: 'akhileshw',
       HOME,
       SHELL: '/bin/bash',
@@ -56,13 +64,13 @@ export function makeShell(vfs: VFS): ShellState {
       TERM: 'macterm',
       LANG: 'en_US.UTF-8',
       PWD: vfs.cwd,
-    },
-    aliases: {
+    }),
+    aliases: dict({
       ll: 'ls -l',
       la: 'ls -a',
       'l': 'ls -la',
       '..': 'cd ..',
-    },
+    }),
     history: [],
     lastExitCode: 0,
     hostname: 'macintosh',
@@ -84,6 +92,8 @@ function expandEnv(s: string, shell: ShellState): string {
 interface Token {
   kind: 'word' | 'op';
   value: string;
+  /** Quoted text: already expanded (double) or literal (single); skip bare-word expansion. */
+  quoted?: boolean;
 }
 
 function tokenize(input: string, shell: ShellState): Token[] {
@@ -157,7 +167,7 @@ function tokenize(input: string, shell: ShellState): Token[] {
       // Apply env expansion within double quotes
       const expanded = expandEnv(cur, shell);
       cur = '';
-      tokens.push({ kind: 'word', value: expanded });
+      tokens.push({ kind: 'word', value: expanded, quoted: true });
       inWord = false;
       continue;
     }
@@ -171,7 +181,7 @@ function tokenize(input: string, shell: ShellState): Token[] {
       }
       if (i >= input.length) throw new ParseError("unexpected EOF while looking for matching `'`");
       i++;
-      tokens.push({ kind: 'word', value: cur });
+      tokens.push({ kind: 'word', value: cur, quoted: true });
       cur = '';
       inWord = false;
       continue;
@@ -191,7 +201,7 @@ function tokenize(input: string, shell: ShellState): Token[] {
   flushWord();
 
   // Apply env var expansion to bare words
-  return tokens.map(t => (t.kind === 'word' ? { ...t, value: expandEnv(t.value, shell) } : t));
+  return tokens.map(t => (t.kind === 'word' && !t.quoted ? { ...t, value: expandEnv(t.value, shell) } : t));
 }
 
 interface Cmd {
@@ -336,9 +346,8 @@ export function runLine(input: string, shell: ShellState): string {
 
 // ────────── helpers ──────────
 
-function parseFlags(argv: string[], known: Set<string>): { flags: Set<string>; rest: string[]; flagValues: Record<string, string> } {
+function parseFlags(argv: string[]): { flags: Set<string>; rest: string[] } {
   const flags = new Set<string>();
-  const flagValues: Record<string, string> = {};
   const rest: string[] = [];
   let stoppedFlags = false;
   for (let i = 1; i < argv.length; i++) {
@@ -362,7 +371,7 @@ function parseFlags(argv: string[], known: Set<string>): { flags: Set<string>; r
     }
     rest.push(a);
   }
-  return { flags, rest, flagValues };
+  return { flags, rest };
 }
 
 function lines(s: string): string[] {
@@ -370,11 +379,6 @@ function lines(s: string): string[] {
   const arr = s.split('\n');
   if (arr.length && arr[arr.length - 1] === '') arr.pop();
   return arr;
-}
-
-function ensureTrailingNL(s: string): string {
-  if (!s) return '';
-  return s.endsWith('\n') ? s : s + '\n';
 }
 
 function formatMode(node: FSNode): string {
@@ -391,16 +395,47 @@ function formatMtime(mtime: number): string {
   return `${m} ${day} ${hh}:${mm}`;
 }
 
-function padRight(s: string, n: number): string {
-  return s.length >= n ? s : s + ' '.repeat(n - s.length);
-}
 function padLeft(s: string, n: number): string {
   return s.length >= n ? s : ' '.repeat(n - s.length) + s;
 }
 
 // ────────── commands ──────────
 
-const COMMANDS: Record<string, CmdHandler> = {
+function headTail(name: string, pick: (ls: string[], n: number) => string[]): CmdHandler {
+  return ({ argv, stdin, shell }) => {
+    let n = 10;
+    const pathArgs: string[] = [];
+    for (let i = 1; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '-n' && argv[i + 1] != null) {
+        const v = argv[++i];
+        if (!/^\d+$/.test(v)) return err(`${name}: invalid number of lines: '${v}'\n`);
+        n = parseInt(v, 10);
+      } else if (/^-\d+$/.test(a)) {
+        n = parseInt(a.slice(1), 10);
+      } else {
+        pathArgs.push(a);
+      }
+    }
+    const sources: { name: string; content: string }[] = [];
+    if (!pathArgs.length) sources.push({ name: '', content: stdin });
+    for (const p of pathArgs) {
+      try {
+        sources.push({ name: p, content: vfsReadFile(shell.vfs, resolvePath(shell.vfs.cwd, p, shell.vfs.home)) });
+      } catch (e) {
+        return err(`${name}: ${(e as Error).message}\n`);
+      }
+    }
+    let out = '';
+    sources.forEach((src, i) => {
+      if (sources.length > 1) out += (i > 0 ? '\n' : '') + `==> ${src.name} <==\n`;
+      for (const l of pick(lines(src.content), n)) out += l + '\n';
+    });
+    return ok(out);
+  };
+}
+
+const COMMANDS: Record<string, CmdHandler> = dict({
   help: () =>
     ok(
       `Built-in commands (bash 1.0 — akhilesh build):
@@ -424,7 +459,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   date: () => ok(new Date().toString() + '\n'),
 
   uname: ({ argv }) => {
-    const { flags } = parseFlags(argv, new Set());
+    const { flags } = parseFlags(argv);
     if (flags.has('-a')) {
       return ok('Darwin macintosh 7.5.3 ppc Macintosh\n');
     }
@@ -441,7 +476,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   echo: ({ argv }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-n']));
+    const { flags, rest } = parseFlags(argv);
     const out = rest.join(' ');
     return ok(flags.has('-n') ? out : out + '\n');
   },
@@ -458,7 +493,10 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
     return ok(out);
   },
 
-  clear: () => ({ stdout: '\x0c', stderr: '', code: 0 }),
+  clear: ({ shell }) => {
+    shell.clearRequested = true;
+    return ok();
+  },
 
   cd: ({ argv, shell }) => {
     const target = argv[1] ?? '~';
@@ -472,7 +510,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   ls: ({ argv, shell }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-a', '-l', '-1', '-h', '-A', '-F']));
+    const { flags, rest } = parseFlags(argv);
     const long = flags.has('-l');
     const showHidden = flags.has('-a') || flags.has('-A');
     const oneCol = flags.has('-1') || long;
@@ -535,7 +573,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   cat: ({ argv, stdin, shell }) => {
-    const { rest } = parseFlags(argv, new Set());
+    const { rest } = parseFlags(argv);
     if (!rest.length) return ok(stdin);
     let out = '';
     let hadErr = '';
@@ -557,78 +595,11 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
     return { stdout: out, stderr: hadErr, code };
   },
 
-  head: ({ argv, stdin, shell }) => {
-    let n = 10;
-    const pathArgs: string[] = [];
-    for (let i = 1; i < argv.length; i++) {
-      const a = argv[i];
-      if (a === '-n' && argv[i + 1]) {
-        n = parseInt(argv[++i], 10) || 10;
-      } else if (/^-\d+$/.test(a)) {
-        n = parseInt(a.slice(1), 10);
-      } else {
-        pathArgs.push(a);
-      }
-    }
-    const sources: { name: string; content: string }[] = [];
-    if (!pathArgs.length) sources.push({ name: '', content: stdin });
-    else {
-      for (const p of pathArgs) {
-        try {
-          const abs = resolvePath(shell.vfs.cwd, p, shell.vfs.home);
-          sources.push({ name: p, content: vfsReadFile(shell.vfs, abs) });
-        } catch (e) {
-          return err(`head: ${(e as Error).message}\n`);
-        }
-      }
-    }
-    let out = '';
-    for (let i = 0; i < sources.length; i++) {
-      const s = sources[i];
-      if (sources.length > 1) out += (i > 0 ? '\n' : '') + `==> ${s.name} <==\n`;
-      out += lines(s.content).slice(0, n).join('\n');
-      if (out && !out.endsWith('\n')) out += '\n';
-    }
-    return ok(out);
-  },
-
-  tail: ({ argv, stdin, shell }) => {
-    let n = 10;
-    let pathArgs: string[] = [];
-    for (let i = 1; i < argv.length; i++) {
-      const a = argv[i];
-      if (a === '-n' && argv[i + 1]) {
-        n = parseInt(argv[++i], 10) || 10;
-      } else if (a.startsWith('-') && /^-\d+$/.test(a)) {
-        n = parseInt(a.slice(1), 10);
-      } else {
-        pathArgs.push(a);
-      }
-    }
-    const sources: { name: string; content: string }[] = [];
-    if (!pathArgs.length) sources.push({ name: '', content: stdin });
-    else {
-      for (const p of pathArgs) {
-        try {
-          const abs = resolvePath(shell.vfs.cwd, p, shell.vfs.home);
-          sources.push({ name: p, content: vfsReadFile(shell.vfs, abs) });
-        } catch (e) {
-          return err(`tail: ${(e as Error).message}\n`);
-        }
-      }
-    }
-    let out = '';
-    for (let i = 0; i < sources.length; i++) {
-      const s = sources[i];
-      if (sources.length > 1) out += (i > 0 ? '\n' : '') + `==> ${s.name} <==\n`;
-      out += lines(s.content).slice(-n).join('\n');
-      if (out && !out.endsWith('\n')) out += '\n';
-    }
-    return ok(out);
-  },
+  head: headTail('head', (ls, n) => ls.slice(0, n)),
+  tail: headTail('tail', (ls, n) => (n === 0 ? [] : ls.slice(-n))),
 
   wc: ({ argv, stdin, shell }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-l', '-w', '-c']));
+    const { flags, rest } = parseFlags(argv);
     const wantLines = flags.has('-l') || (!flags.has('-w') && !flags.has('-c'));
     const wantWords = flags.has('-w') || (!flags.has('-l') && !flags.has('-c'));
     const wantBytes = flags.has('-c') || (!flags.has('-l') && !flags.has('-w'));
@@ -669,7 +640,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   grep: ({ argv, stdin, shell }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-i', '-n', '-r', '-R', '-v', '-l', '-c', '-E', '-F']));
+    const { flags, rest } = parseFlags(argv);
     if (!rest.length) return err('usage: grep [-inrvlc] pattern [file ...]\n', 2);
     const pattern = rest[0];
     const paths = rest.slice(1);
@@ -778,7 +749,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   tree: ({ argv, shell }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-a', '-L', '-d']));
+    const { flags, rest } = parseFlags(argv);
     let depth = Infinity;
     const idx = argv.indexOf('-L');
     if (idx !== -1 && argv[idx + 1]) {
@@ -818,7 +789,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   mkdir: ({ argv, shell }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-p']));
+    const { flags, rest } = parseFlags(argv);
     if (!rest.length) return err('mkdir: missing operand\n');
     let stderr = '';
     for (const p of rest) {
@@ -834,7 +805,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   touch: ({ argv, shell }) => {
-    const { rest } = parseFlags(argv, new Set());
+    const { rest } = parseFlags(argv);
     if (!rest.length) return err('touch: missing file operand\n');
     let stderr = '';
     for (const p of rest) {
@@ -849,7 +820,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   rm: ({ argv, shell }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-r', '-R', '-f', '-rf', '-fr']));
+    const { flags, rest } = parseFlags(argv);
     const recursive = flags.has('-r') || flags.has('-R');
     const force = flags.has('-f');
     if (!rest.length && !force) return err('rm: missing operand\n');
@@ -867,7 +838,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   mv: ({ argv, shell }) => {
-    const { rest } = parseFlags(argv, new Set(['-f', '-n']));
+    const { rest } = parseFlags(argv);
     if (rest.length < 2) return err('mv: missing destination\n');
     const dst = rest[rest.length - 1];
     const sources = rest.slice(0, -1);
@@ -889,7 +860,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   cp: ({ argv, shell }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-r', '-R', '-f']));
+    const { flags, rest } = parseFlags(argv);
     if (rest.length < 2) return err('cp: missing destination\n');
     const recursive = flags.has('-r') || flags.has('-R');
     const dst = rest[rest.length - 1];
@@ -918,7 +889,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   stat: ({ argv, shell }) => {
-    const { rest } = parseFlags(argv, new Set());
+    const { rest } = parseFlags(argv);
     if (!rest.length) return err('stat: missing operand\n');
     let out = '';
     let stderr = '';
@@ -935,7 +906,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   file: ({ argv, shell }) => {
-    const { rest } = parseFlags(argv, new Set());
+    const { rest } = parseFlags(argv);
     if (!rest.length) return err('file: missing operand\n');
     let out = '';
     for (const p of rest) {
@@ -953,7 +924,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   du: ({ argv, shell }) => {
-    const { flags, rest } = parseFlags(argv, new Set(['-h', '-s', '-a']));
+    const { flags, rest } = parseFlags(argv);
     const target = rest[0] ?? '.';
     const abs = resolvePath(shell.vfs.cwd, target, shell.vfs.home);
     const node = getNode(shell.vfs, abs);
@@ -976,7 +947,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   },
 
   df: ({ argv }) => {
-    const { flags } = parseFlags(argv, new Set(['-h']));
+    const { flags } = parseFlags(argv);
     if (flags.has('-h')) {
       return ok(
         `Filesystem      Size   Used  Avail Capacity  Mounted on\n` +
@@ -1073,8 +1044,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
   logout: () => ok('logout\n'),
 
   reset: ({ shell }) => {
-    // Caller (Terminal UI) detects this and reseeds the VFS.
-    shell.env.__RESET__ = '1';
+    shell.resetRequested = true;
     return ok('Filesystem reset to factory state.\n');
   },
 
@@ -1093,7 +1063,7 @@ Try:  ls ~/site   |   cat ~/site/README.md   |   tree ~/site/src
     if (!exists(shell.vfs, abs)) return err(`open: ${target}: No such file or directory\n`);
     return ok(`(would open ${displayPath(abs, shell.vfs.home)} in Finder)\n`);
   },
-};
+});
 
 function collectFiles(shell: ShellState, abs: string, display: string, out: { name: string; content: string }[]) {
   const n = getNode(shell.vfs, abs);
@@ -1116,7 +1086,7 @@ function humanSize(n: number): string {
 
 const bootTime = Date.now();
 
-const MAN_PAGES: Record<string, string> = {
+const MAN_PAGES: Record<string, string> = dict({
   ls: 'NAME\n    ls — list directory contents\n\nSYNOPSIS\n    ls [-aAlF1] [file ...]\n\nDESCRIPTION\n    For each operand, ls displays its name and metadata.\n    -a   include entries starting with .\n    -l   long listing (mode, size, mtime)\n    -F   classify entries (append / to dirs)\n',
   cd: 'NAME\n    cd — change working directory\n\nSYNOPSIS\n    cd [dir]\n\n    No argument cds to $HOME. Use - to cd to previous (not implemented).\n',
   cat: 'NAME\n    cat — concatenate and print files\n\nSYNOPSIS\n    cat [file ...]\n',
@@ -1133,7 +1103,7 @@ const MAN_PAGES: Record<string, string> = {
   tail: 'NAME\n    tail — last lines of a file\n\nSYNOPSIS\n    tail [-n N] [file ...]\n',
   man: 'NAME\n    man — display manual page\n\nSYNOPSIS\n    man command\n',
   bash: 'NAME\n    bash — Bourne-again shell (akhilesh build, very minimal)\n\nSEE ALSO\n    help, alias, history, export\n',
-};
+});
 
 // ────────── completion ──────────
 

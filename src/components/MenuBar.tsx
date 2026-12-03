@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useWindowStore } from '../store/windowStore';
+import RainbowApple from './RainbowApple';
+import { isEditable } from '../lib/isEditable';
 import { useDesktopStore } from '../store/desktopStore';
 import { useSoundStore } from '../store/soundStore';
-import { useScreensaverStore } from '../store/screensaverStore';
 import { useSpotlightStore } from '../store/spotlightStore';
 import { useStickiesStore } from '../store/stickiesStore';
 import { useWindowCommands } from '../lib/windowCommands';
@@ -21,33 +22,6 @@ function SpotlightGlyph() {
   );
 }
 
-function RainbowApple() {
-  return (
-    <svg viewBox="0 0 14 17" width="13" height="15" aria-hidden="true">
-      <defs>
-        <linearGradient id="appleStripes" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#5fb95e" />
-          <stop offset="16.66%" stopColor="#5fb95e" />
-          <stop offset="16.66%" stopColor="#fdd03a" />
-          <stop offset="33.33%" stopColor="#fdd03a" />
-          <stop offset="33.33%" stopColor="#f08a3c" />
-          <stop offset="50%" stopColor="#f08a3c" />
-          <stop offset="50%" stopColor="#e8423b" />
-          <stop offset="66.66%" stopColor="#e8423b" />
-          <stop offset="66.66%" stopColor="#a93a92" />
-          <stop offset="83.33%" stopColor="#a93a92" />
-          <stop offset="83.33%" stopColor="#3a7cd9" />
-          <stop offset="100%" stopColor="#3a7cd9" />
-        </linearGradient>
-      </defs>
-      <path
-        fill="url(#appleStripes)"
-        d="M11.624 8.964c-.02-2.155 1.76-3.187 1.84-3.238-1.001-1.464-2.56-1.664-3.115-1.687-1.327-.134-2.59.781-3.265.781-.674 0-1.715-.761-2.82-.74-1.45.021-2.788.842-3.534 2.139-1.506 2.61-.385 6.474 1.084 8.595.717 1.038 1.572 2.205 2.694 2.163 1.08-.044 1.488-.7 2.795-.7 1.305 0 1.674.7 2.819.677 1.164-.02 1.901-1.06 2.61-2.103.823-1.207 1.163-2.376 1.183-2.436-.026-.011-2.27-.872-2.291-3.45zM9.5 2.667c.598-.724 1-1.728.89-2.732-.86.035-1.901.572-2.518 1.293-.553.641-1.038 1.665-.91 2.65.96.074 1.939-.488 2.538-1.211z"
-      />
-    </svg>
-  );
-}
-
 /**
  * Track whether the OS-level focused element is editable. Drives the Edit
  * menu's enabled state — Cut/Copy/Paste/Select All only make sense when
@@ -56,17 +30,7 @@ function RainbowApple() {
 function useEditableFocus(): boolean {
   const [editable, setEditable] = useState(false);
   useEffect(() => {
-    const check = () => {
-      const t = document.activeElement as HTMLElement | null;
-      if (!t) {
-        setEditable(false);
-        return;
-      }
-      const tag = t.tagName?.toLowerCase();
-      const isField =
-        tag === 'input' || tag === 'textarea' || t.isContentEditable === true;
-      setEditable(isField);
-    };
+    const check = () => setEditable(isEditable(document.activeElement));
     check();
     document.addEventListener('focusin', check);
     document.addEventListener('focusout', check);
@@ -83,7 +47,6 @@ export default function MenuBar() {
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  const windows = useWindowStore(s => s.windows);
   const activeWindowId = useWindowStore(s => s.activeWindowId);
   const openWindow = useWindowStore(s => s.openWindow);
   const closeWindow = useWindowStore(s => s.closeWindow);
@@ -91,7 +54,6 @@ export default function MenuBar() {
   const resetDesktopPositions = useDesktopStore(s => s.resetPositions);
   const soundEnabled = useSoundStore(s => s.enabled);
   const toggleSound = useSoundStore(s => s.toggle);
-  const sleep = useScreensaverStore(s => s.setForceOn);
   const openSpotlight = useSpotlightStore(s => s.open);
   const isMobile = useIsMobile();
   const editableFocus = useEditableFocus();
@@ -112,7 +74,7 @@ export default function MenuBar() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const activeWindow = windows.find(w => w.id === activeWindowId);
+  const activeWindow = useWindowStore(s => s.windows.find(w => w.id === s.activeWindowId));
   const activeApp = activeWindow ? APPS_BY_ID[activeWindow.appId] : null;
   const activeAppName = activeApp?.name ?? 'Finder';
   const activeAppId = activeApp?.id;
@@ -180,7 +142,6 @@ export default function MenuBar() {
   };
 
   const newLabel = activeCmds?.newDocumentLabel ?? 'New Finder Window';
-  const newShortcut = activeCmds?.newDocumentShortcut ?? '⌘N';
   const hasViewModes = !!activeCmds?.setView;
 
   const menus: MenuDefinition[] = [
@@ -200,7 +161,6 @@ export default function MenuBar() {
         { type: 'item', label: 'Sound', checked: soundEnabled, onSelect: toggleSound },
         { type: 'item', label: 'Startup Chime', onSelect: playStartup },
         { type: 'separator' },
-        { type: 'item', label: 'Sleep', onSelect: () => sleep(true) },
         { type: 'item', label: 'Restart', onSelect: () => window.location.reload() },
         { type: 'item', label: 'Shut Down', disabled: true },
       ],
@@ -234,7 +194,7 @@ export default function MenuBar() {
         {
           type: 'item',
           label: newLabel,
-          shortcut: newShortcut,
+          shortcut: '⌘N',
           onSelect: newForActiveApp,
         },
         { type: 'item', label: 'Open…', shortcut: '⌘O', disabled: true },
@@ -422,7 +382,7 @@ export default function MenuBar() {
                   if (openMenuKey !== null) setOpenMenuKey(menu.key ?? null);
                 }}
               >
-                {isAppleMenu ? <RainbowApple /> : menu.label}
+                {isAppleMenu ? <RainbowApple width={13} height={15} /> : menu.label}
               </button>
             );
           })}

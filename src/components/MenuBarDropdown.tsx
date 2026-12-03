@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MenuItem } from '../types';
 
 interface MenuBarDropdownProps {
@@ -7,8 +7,6 @@ interface MenuBarDropdownProps {
   onClose: () => void;
   /** Move to the adjacent menu (ArrowLeft = -1, ArrowRight = +1). */
   onNavigate?: (dir: -1 | 1) => void;
-  /** The label/glyph rendered in the menu bar for the trigger — drawn inside the dropdown's top inset to keep the visual line continuous, as in classic Mac. */
-  triggerLabel?: ReactNode;
 }
 
 export default function MenuBarDropdown({ anchorLeft, items, onClose, onNavigate }: MenuBarDropdownProps) {
@@ -127,7 +125,7 @@ export default function MenuBarDropdown({ anchorLeft, items, onClose, onNavigate
               padding: '1px 16px 1px 6px',
               border: 'none',
               color: disabled ? 'var(--plat-400)' : 'var(--plat-900)',
-              cursor: disabled ? 'default' : 'default',
+              cursor: 'default',
               fontFamily: 'var(--font-chicago)',
               fontSize: 13,
               textAlign: 'left',

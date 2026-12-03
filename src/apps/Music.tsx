@@ -14,6 +14,8 @@ import { fetchLyrics, activeLineIndex, type Lyrics } from '../lib/lyrics';
 import { playTick, playClick } from '../lib/sounds';
 import { useWindowId } from '../components/Window';
 import { useWindowStore } from '../store/windowStore';
+import { isEditable } from '../lib/isEditable';
+import { nextIndex } from '../lib/playlist';
 
 const ALBUMS = Array.from(new Set(PLAYLIST.map(t => t.album))).sort();
 const ARTISTS = Array.from(new Set(PLAYLIST.map(t => t.artist))).sort();
@@ -120,12 +122,6 @@ export default function Music() {
     return () => clearInterval(i);
   }, []);
 
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const i = window.setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(i);
-  }, []);
-
   const track = PLAYLIST[index];
 
   // Load the audio whenever the selected track changes.
@@ -178,16 +174,7 @@ export default function Music() {
   }, []);
 
   const nextTrack = useCallback(() => {
-    if (shuffle && PLAYLIST.length > 1) {
-      let n: number;
-      do {
-        n = Math.floor(Math.random() * PLAYLIST.length);
-      } while (n === index);
-      setIndex(n);
-      setIsPlaying(true);
-      return;
-    }
-    setIndex(i => (i + 1) % PLAYLIST.length);
+    setIndex(nextIndex(index, PLAYLIST.length, shuffle, true));
     setIsPlaying(true);
   }, [shuffle, index]);
 
@@ -209,15 +196,12 @@ export default function Music() {
       }
       return;
     }
-    if (repeat === 'all' || shuffle) {
-      nextTrack();
-      return;
-    }
-    if (index < PLAYLIST.length - 1) {
-      setIndex(i => i + 1);
-      setIsPlaying(true);
-    } else {
+    const n = nextIndex(index, PLAYLIST.length, shuffle, repeat === 'all' || shuffle);
+    if (n < 0) {
       setIsPlaying(false);
+    } else {
+      setIndex(n);
+      setIsPlaying(true);
     }
   };
 
@@ -557,9 +541,7 @@ export default function Music() {
   useEffect(() => {
     if (!isActiveWindow) return;
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      const tag = t?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || t?.isContentEditable) return;
+      if (isEditable(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       switch (e.key) {
         case 'ArrowUp': e.preventDefault(); onScroll(-1); break;
@@ -688,7 +670,7 @@ export default function Music() {
             ) : top.id === 'about' ? (
               <AboutView variant={top.param} />
             ) : top.id === 'clock' ? (
-              <ClockView now={now} fg={lcdFg} bg={lcdBg} />
+              <ClockView fg={lcdFg} bg={lcdBg} />
             ) : (
               <Menu
                 items={currentItems}
@@ -1361,7 +1343,12 @@ function Row({ k, v }: { k: string; v: string }) {
 
 // ────────── Clock ──────────
 
-function ClockView({ now, fg, bg }: { now: Date; fg: string; bg: string }) {
+function ClockView({ fg, bg }: { fg: string; bg: string }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const i = window.setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(i);
+  }, []);
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
   const ss = String(now.getSeconds()).padStart(2, '0');

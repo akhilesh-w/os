@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { usePresence } from '../lib/usePresence';
+import { PROJECTS } from '../lib/projects';
+import { fuzzyScore } from '../lib/fuzzyScore';
 import { useWindowStore } from '../store/windowStore';
 import { useSpotlightStore } from '../store/spotlightStore';
 import { useStickiesStore } from '../store/stickiesStore';
@@ -17,41 +19,9 @@ interface Result {
   action: () => void;
 }
 
-const PROJECT_LINKS: { name: string; url: string; detail: string }[] = [
-  { name: 'akhileshw.xyz', url: 'https://akhileshw.xyz', detail: 'Personal site' },
-  { name: 'dotfiles', url: 'https://github.com/akhilesh-w/dotfiles', detail: 'Arch Linux config' },
-  { name: 'log', url: 'https://github.com/akhilesh-w/log', detail: 'Notebook' },
-  { name: 'sites', url: 'https://github.com/akhilesh-w/sites', detail: 'Garden of projects' },
-  { name: 'gemini-design-plugin', url: 'https://github.com/akhilesh-w/gemini-design-plugin', detail: 'Gemini CLI plugin' },
-  { name: 'epoch', url: 'https://github.com/akhilesh-w/epoch', detail: 'Goal tracking app' },
-];
-
-/**
- * Score `query` against `text`. Returns -1 for no match, otherwise a higher
- * number for better matches. Word-start matches are boosted; full prefix
- * matches the most.
- */
-function fuzzyScore(query: string, text: string): number {
-  if (!query) return 0;
-  const q = query.toLowerCase().trim();
-  const t = text.toLowerCase();
-  if (t === q) return 1000;
-  if (t.startsWith(q)) return 700;
-  // Match at any word boundary (after space, dash, dot, slash)
-  if (new RegExp(`(^|[\\s\\-./])${q.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}`, 'i').test(text)) {
-    return 400;
-  }
-  if (t.includes(q)) return 200;
-  // Subsequence match — every char of q appears in order somewhere in t
-  let qi = 0;
-  for (let i = 0; i < t.length && qi < q.length; i++) {
-    if (t[i] === q[qi]) qi++;
-  }
-  return qi === q.length ? 50 : -1;
-}
-
 export default function Spotlight() {
   const isOpen = useSpotlightStore(s => s.isOpen);
+  const { mounted, closing } = usePresence(isOpen, 120);
   const close = useSpotlightStore(s => s.close);
   const openWindow = useWindowStore(s => s.openWindow);
   const stickiesMap = useStickiesStore(s => s.stickies);
@@ -92,7 +62,7 @@ export default function Spotlight() {
         action: () => openWindow('text-edit', { windowKey: post.slug, slug: post.slug }),
       });
     }
-    for (const p of PROJECT_LINKS) {
+    for (const p of PROJECTS) {
       out.push({
         key: `proj:${p.name}`,
         kind: 'Project',
@@ -174,29 +144,25 @@ export default function Spotlight() {
     }
   };
 
+  if (!mounted) return null;
   return (
-    <AnimatePresence>
-      {isOpen && (
-    <motion.div
-      key="spotlight"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.12 }}
+    <div
       className="fixed inset-0"
-      style={{ zIndex: 11000, background: 'rgba(0,0,0,0.18)' }}
+      style={{
+        zIndex: 11000,
+        background: 'rgba(0,0,0,0.18)',
+        animation: closing ? 'fade-out 120ms forwards' : 'fade-in 120ms',
+        pointerEvents: closing ? 'none' : undefined,
+      }}
       onMouseDown={e => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <motion.div
-        initial={{ y: -8, scale: 0.98, opacity: 0 }}
-        animate={{ y: 0, scale: 1, opacity: 1 }}
-        transition={{ duration: 0.14, ease: [0.18, 0.9, 0.3, 1] }}
+      <div
         className="window-shadow"
-        // Centered via auto margins, NOT translateX — framer-motion owns the
-        // transform for the y/scale entrance and would overwrite it.
+        // Centered via auto margins, NOT translateX — the entrance keyframe owns the transform.
         style={{
+          animation: 'spot-in 140ms cubic-bezier(0.18, 0.9, 0.3, 1)',
           position: 'absolute',
           top: '18%',
           left: 0,
@@ -298,7 +264,7 @@ export default function Spotlight() {
               >
                 <PixelIcon
                   name={r.icon}
-                  size={22}
+                  size={16}
                   style={sel ? { color: 'var(--plat-select-fg)' } : undefined}
                 />
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -357,10 +323,8 @@ export default function Spotlight() {
           <span>↑↓ navigate · ⏎ open · esc close</span>
           <span>{ranked.length} {ranked.length === 1 ? 'result' : 'results'}</span>
         </div>
-      </motion.div>
-    </motion.div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   );
 }
 

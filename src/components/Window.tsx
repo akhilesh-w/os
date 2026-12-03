@@ -1,17 +1,27 @@
-import { createContext, useCallback, useContext, type ReactNode } from 'react';
-import { motion } from 'framer-motion';
+import { Suspense, createContext, memo, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { useWindowStore } from '../store/windowStore';
+import { APPS_BY_ID } from '../apps/registry';
 import { useThemeStore } from '../store/themeStore';
 import { getTheme } from '../lib/themes';
 import { useIsMobile } from '../lib/useIsMobile';
 import type { WindowState } from '../types';
 
 interface WindowProps {
-  state: WindowState;
-  children: ReactNode;
+  id: string;
+  exiting: boolean;
+  onExited: (id: string) => void;
 }
 
 const WindowIdContext = createContext<string | null>(null);
+
+// Matches the .win-exiting keyframe duration in index.css.
+const EXIT_MS = 320;
+
+// Dock is fixed at bottom-4 (16px) and ~50px tall; zoomed windows stop above it.
+const DOCK_CLEARANCE = 70;
+// iOS Safari's 100vh includes the area behind its toolbar; dvh doesn't.
+const VIEWPORT_H =
+  typeof CSS !== 'undefined' && CSS.supports?.('height', '100dvh') ? '100dvh' : '100vh';
 
 /** Read the id of the window an app is rendered inside. Returns null outside a Window. */
 export function useWindowId(): string | null {
@@ -45,7 +55,33 @@ const EDGE_HANDLES: { key: string; dirs: ResizeDirs; cursor: string; style: Reac
   { key: 'se', dirs: { bottom: true, right: true }, cursor: 'nwse-resize', style: { bottom: 0, right: 0, width: CORNER, height: CORNER }, modes: ['edges', 'bottom'] },
 ];
 
-export default function Window({ state: win, children }: WindowProps) {
+function Window({ id, exiting, onExited }: WindowProps) {
+  const live = useWindowStore(s => s.windows.find(w => w.id === id));
+  // Once closed the window is gone from the store; keep rendering its last
+  // state while the exit animation plays.
+  const lastRef = useRef<WindowState | undefined>(live);
+  if (live) lastRef.current = live;
+  const win = lastRef.current!;
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!exiting) return;
+    const t = window.setTimeout(() => onExited(id), EXIT_MS);
+    return () => window.clearTimeout(t);
+  }, [exiting, id, onExited]);
+
+  // A stable element lets React skip the whole app subtree when only the
+  // chrome (position, focus, title) changes.
+  const body = useMemo(() => {
+    const AppComponent = APPS_BY_ID[win.appId]?.component;
+    if (!AppComponent) return null;
+    return (
+      <Suspense fallback={<div style={{ width: '100%', height: '100%', background: 'var(--plat-white)' }} />}>
+        <AppComponent />
+      </Suspense>
+    );
+  }, [win.appId]);
+
   const closeWindow = useWindowStore(s => s.closeWindow);
   const minimizeWindow = useWindowStore(s => s.minimizeWindow);
   const maximizeWindow = useWindowStore(s => s.maximizeWindow);
@@ -82,11 +118,20 @@ export default function Window({ state: win, children }: WindowProps) {
         };
       };
 
+      // Drag writes straight to the DOM and commits to the store once on
+      // release; a store write per pointermove re-rendered and persisted the
+      // whole desktop at pointer rate.
+      let pos: { x: number; y: number } | null = null;
       const onMove = (ev: PointerEvent) => {
-        const { x, y } = clamp(startWinX + ev.clientX - startMouseX, startWinY + ev.clientY - startMouseY);
-        updateWindowPosition(win.id, x, y);
+        pos = clamp(startWinX + ev.clientX - startMouseX, startWinY + ev.clientY - startMouseY);
+        const el = rootRef.current;
+        if (el) {
+          el.style.left = `${pos.x}px`;
+          el.style.top = `${pos.y}px`;
+        }
       };
       const onUp = () => {
+        if (pos) updateWindowPosition(win.id, pos.x, pos.y);
         try { target.releasePointerCapture(pointerId); } catch {}
         target.removeEventListener('pointermove', onMove);
         target.removeEventListener('pointerup', onUp);
@@ -121,6 +166,7 @@ export default function Window({ state: win, children }: WindowProps) {
       const target = e.currentTarget;
       target.setPointerCapture(pointerId);
 
+      let rect: { x: number; y: number; w: number; h: number } | null = null;
       const onMove = (ev: PointerEvent) => {
         const vw = document.documentElement.clientWidth;
         const vh = document.documentElement.clientHeight;
@@ -145,10 +191,20 @@ export default function Window({ state: win, children }: WindowProps) {
           h = Math.min(Math.max(MIN_HEIGHT, startH - dy), startY + startH - MENU_BAR_HEIGHT);
           y = startY + startH - h;
         }
-        if (x !== startX || y !== startY) updateWindowPosition(win.id, x, y);
-        updateWindowSize(win.id, w, h);
+        rect = { x, y, w, h };
+        const el = rootRef.current;
+        if (el) {
+          el.style.left = `${x}px`;
+          el.style.top = `${y}px`;
+          el.style.width = `${w}px`;
+          el.style.height = `${h}px`;
+        }
       };
       const onUp = () => {
+        if (rect) {
+          if (rect.x !== startX || rect.y !== startY) updateWindowPosition(win.id, rect.x, rect.y);
+          updateWindowSize(win.id, rect.w, rect.h);
+        }
         try { target.releasePointerCapture(pointerId); } catch {}
         target.removeEventListener('pointermove', onMove);
         target.removeEventListener('pointerup', onUp);
@@ -171,9 +227,7 @@ export default function Window({ state: win, children }: WindowProps) {
         left: 0,
         top: MENU_BAR_HEIGHT,
         width: '100vw',
-        height: isMobile
-          ? `calc(100vh - ${MENU_BAR_HEIGHT}px - 64px)` // leave room for dock
-          : `calc(100vh - ${MENU_BAR_HEIGHT}px)`,
+        height: `calc(${VIEWPORT_H} - ${MENU_BAR_HEIGHT}px - ${DOCK_CLEARANCE}px)`,
       }
     : { left: win.x, top: win.y, width: win.width, height: win.height };
 
@@ -187,26 +241,15 @@ export default function Window({ state: win, children }: WindowProps) {
   const originY = target ? target.y - winTop : '50%';
 
   return (
-    <motion.div
-      key={win.id}
-      initial={{ opacity: 0, scale: 0.96 }}
-      animate={{
-        opacity: win.isMinimized ? 0 : 1,
-        scale: win.isMinimized ? 0.04 : 1,
-      }}
-      exit={{ opacity: 0, scale: 0.94 }}
-      transition={
-        win.isMinimized
-          ? { duration: 0.42, ease: [0.45, 0, 0.2, 1] }
-          : { duration: 0.32, ease: [0.18, 0.9, 0.3, 1] }
-      }
-      className="absolute overflow-hidden flex flex-col group/window window-shadow"
+    <div
+      ref={rootRef}
+      className={`win absolute overflow-hidden flex flex-col group/window window-shadow${win.isMinimized ? ' is-min' : ''}${exiting ? ' is-exiting' : ''}`}
       style={{
         ...computedStyle,
         zIndex: win.zIndex,
         border: '1px solid var(--plat-900)',
         background: 'var(--plat-white)',
-        pointerEvents: win.isMinimized ? 'none' : 'auto',
+        pointerEvents: win.isMinimized || exiting ? 'none' : 'auto',
         transformOrigin:
           typeof originX === 'number' ? `${originX}px ${originY}px` : `${originX} ${originY}`,
       }}
@@ -239,7 +282,7 @@ export default function Window({ state: win, children }: WindowProps) {
         <div
           className="absolute left-1/2 -translate-x-1/2 px-2 flex items-center"
           style={{
-            background: isActive ? 'var(--plat-100)' : 'var(--plat-100)',
+            background: 'var(--plat-100)',
             height: 17,
             top: 1,
             fontFamily: 'var(--font-chicago)',
@@ -279,7 +322,7 @@ export default function Window({ state: win, children }: WindowProps) {
         style={{ background: 'var(--plat-white)' }}
       >
         <WindowIdContext.Provider value={win.id}>
-          {children}
+          {body}
         </WindowIdContext.Provider>
       </div>
 
@@ -309,6 +352,8 @@ export default function Window({ state: win, children }: WindowProps) {
             }}
           />
         ))}
-    </motion.div>
+    </div>
   );
 }
+
+export default memo(Window);

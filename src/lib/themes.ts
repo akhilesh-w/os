@@ -1,3 +1,5 @@
+import { indexById } from './safe';
+
 /**
  * Theme registry. Each theme is applied via a `data-theme` attribute on
  * <html>; corresponding CSS variable overrides and selectors live in
@@ -19,8 +21,6 @@ export interface Theme {
   systemLabel: string;
   /** Snapped automatically when this theme is selected. */
   defaultWallpaperId: string;
-  /** Used by sounds.ts to pick a synthesis recipe per theme. */
-  soundProfile: 'platinum' | 'aqua' | 'winxp' | 'win98' | 'nextstep';
   /**
    * How windows resize, matching each OS's real behavior:
    * - 'corner'  — bottom-right size box only (System 7/Platinum, and Aqua
@@ -37,8 +37,7 @@ export const THEMES: Theme[] = [
     name: 'Platinum',
     description: 'Mac OS 8 / 9 — chunky pixel chrome, navy selection, pinstripe title bars.',
     systemLabel: 'Macintosh System Platinum',
-    defaultWallpaperId: 'stippled-gray',
-    soundProfile: 'platinum',
+    defaultWallpaperId: 'dusk',
     resizeMode: 'corner',
   },
   {
@@ -47,7 +46,6 @@ export const THEMES: Theme[] = [
     description: 'Mac OS X 10.0–10.4 — soft gradients, traffic lights, Lucida Grande.',
     systemLabel: 'Mac OS X · Aqua',
     defaultWallpaperId: 'azul',
-    soundProfile: 'aqua',
     resizeMode: 'corner',
   },
   {
@@ -56,7 +54,6 @@ export const THEMES: Theme[] = [
     description: 'Luna Blue — bright blue title bars, rounded chrome, Tahoma type.',
     systemLabel: 'Microsoft Windows XP · Luna',
     defaultWallpaperId: 'bliss',
-    soundProfile: 'winxp',
     resizeMode: 'edges',
   },
   {
@@ -65,7 +62,6 @@ export const THEMES: Theme[] = [
     description: 'Classic Win9x gray — chunky 3D bevels, navy title bar, MS Sans.',
     systemLabel: 'Microsoft Windows 98',
     defaultWallpaperId: 'win98-teal',
-    soundProfile: 'win98',
     resizeMode: 'edges',
   },
   {
@@ -74,13 +70,12 @@ export const THEMES: Theme[] = [
     description: 'Steve Jobs\'s NeXT (1989) — dark slate with diagonal hatch, Helvetica.',
     systemLabel: 'NeXTSTEP · NeXT Computer',
     defaultWallpaperId: 'nextstep-slate',
-    soundProfile: 'nextstep',
     resizeMode: 'bottom',
   },
 ];
 
-export const THEMES_BY_ID = Object.fromEntries(THEMES.map(t => [t.id, t])) as Record<ThemeId, Theme>;
+const THEMES_BY_ID = indexById(THEMES);
 
 export function getTheme(id: string): Theme {
-  return THEMES_BY_ID[id as ThemeId] ?? THEMES[0];
+  return THEMES_BY_ID[id] ?? THEMES[0];
 }

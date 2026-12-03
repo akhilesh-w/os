@@ -1,6 +1,7 @@
 import PixelIcon from './PixelIcon';
 import { playClick } from '../lib/sounds';
 import { useWindowStore } from '../store/windowStore';
+import { preloadApp } from '../apps/registry';
 
 interface DockIconProps {
   appId: string;
@@ -15,6 +16,7 @@ export default function DockIcon({ appId, icon, label, isOpen, onClick }: DockIc
   return (
     <button
       data-app-id={appId}
+      onPointerEnter={() => preloadApp(appId)}
       onClick={() => {
         playClick();
         onClick();
@@ -27,7 +29,7 @@ export default function DockIcon({ appId, icon, label, isOpen, onClick }: DockIc
         className={launchToken > 0 ? 'dock-bounce' : undefined}
         style={{ display: 'inline-flex' }}
       >
-        <PixelIcon name={icon} size={28} />
+        <PixelIcon name={icon} size={32} />
       </span>
       {isOpen && (
         <span

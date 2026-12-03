@@ -7,6 +7,7 @@ import {
 } from '../store/videosStore';
 import { playClick, playTape } from '../lib/sounds';
 import { useWindowId } from '../components/Window';
+import { useWindowStore } from '../store/windowStore';
 import { useWindowCommands } from '../lib/windowCommands';
 
 /**
@@ -171,8 +172,12 @@ export default function Videos() {
     }
   }, [ready, video]);
 
+  const windowId = useWindowId();
+  const minimized = useWindowStore(s => s.windows.find(w => w.id === windowId)?.isMinimized ?? false);
+
   // LCD clock + duration (duration settles once metadata loads).
   useEffect(() => {
+    if (minimized) return;
     const t = window.setInterval(() => {
       const p = playerRef.current;
       if (p && ready) {
@@ -183,7 +188,7 @@ export default function Videos() {
       }
     }, 500);
     return () => clearInterval(t);
-  }, [ready]);
+  }, [ready, minimized]);
 
   // VCR-style OSD in the top-left: PLAY flashes briefly, PAUSE sticks.
   useEffect(() => {
@@ -249,7 +254,6 @@ export default function Videos() {
   );
 
   // Contribute Controls + Library menus to the menu bar while active.
-  const windowId = useWindowId();
   useEffect(() => {
     if (!windowId) return;
     useWindowCommands.getState().set(windowId, {
@@ -313,7 +317,7 @@ export default function Videos() {
           <div ref={hostRef} style={{ width: '100%', height: '100%' }} />
         </div>
         {/* TV static masks idle/paused/loading so YouTube's chrome never shows */}
-        <TvStatic visible={!isPlaying} />
+        <TvStatic visible={!isPlaying && !minimized} />
         {/* Click-capture layer: clicks toggle play through our API instead
             of engaging YouTube's own overlay UI */}
         <div

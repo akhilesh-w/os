@@ -1,9 +1,8 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useWindowStore } from '../store/windowStore';
 import { useDesktopStore, type IconPosition } from '../store/desktopStore';
 import { useWallpaperStore, getWallpaper, WALLPAPERS } from '../store/wallpaperStore';
-import { APPS_BY_ID } from '../apps/registry';
 import { useIsMobile } from '../lib/useIsMobile';
 import Window from './Window';
 import PixelIcon from './PixelIcon';
@@ -53,7 +52,21 @@ function clampPosition(x: number, y: number, viewportW: number, viewportH: numbe
 }
 
 export default function Desktop() {
-  const windows = useWindowStore(s => s.windows);
+  const ids = useWindowStore(useShallow(s => s.windows.map(w => w.id)));
+  // Rendered ids = live ids + closed ones still playing their exit animation.
+  // Kept in first-seen order so DOM nodes (and iframes) never move.
+  const [rendered, setRendered] = useState(ids);
+  const [prevIds, setPrevIds] = useState(ids);
+  if (prevIds !== ids) {
+    setPrevIds(ids);
+    const added = ids.filter(id => !rendered.includes(id));
+    if (added.length) setRendered([...rendered, ...added]);
+  }
+  const liveIds = useMemo(() => new Set(ids), [ids]);
+  const handleExited = useCallback(
+    (id: string) => setRendered(r => r.filter(x => x !== id)),
+    []
+  );
   const openWindow = useWindowStore(s => s.openWindow);
   const positions = useDesktopStore(s => s.positions);
   const setPosition = useDesktopStore(s => s.setPosition);
@@ -220,7 +233,7 @@ export default function Desktop() {
             <PixelIcon
               name={icon.icon}
               size={32}
-              style={isSelected ? { filter: 'invert(1)' } : undefined}
+              selected={isSelected}
             />
             <span
               style={{
@@ -229,7 +242,6 @@ export default function Desktop() {
                 color: isSelected ? 'var(--plat-white)' : 'var(--plat-900)',
                 background: isSelected ? 'var(--plat-900)' : 'var(--plat-white)',
                 padding: '0 3px',
-                border: '1px solid var(--plat-900)',
                 lineHeight: '13px',
               }}
             >
@@ -239,20 +251,9 @@ export default function Desktop() {
         );
       })}
 
-      <AnimatePresence>
-        {windows.map(win => {
-          const app = APPS_BY_ID[win.appId];
-          const AppComponent = app?.component;
-          if (!AppComponent) return null;
-          return (
-            <Window key={win.id} state={win}>
-              <Suspense fallback={<div style={{ width: '100%', height: '100%', background: 'var(--plat-white)' }} />}>
-                <AppComponent />
-              </Suspense>
-            </Window>
-          );
-        })}
-      </AnimatePresence>
+      {rendered.map(id => (
+        <Window key={id} id={id} exiting={!liveIds.has(id)} onExited={handleExited} />
+      ))}
 
       {contextMenu && (
         <ContextMenu

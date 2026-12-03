@@ -26,7 +26,7 @@ export default function Readme() {
           className="flex items-start gap-3"
           style={{ borderBottom: '1px solid var(--plat-400)', paddingBottom: 10 }}
         >
-          <PixelIcon name="finder" size={56} />
+          <PixelIcon name="finder" size={64} />
           <div className="flex flex-col">
             <div style={{ fontFamily: 'var(--font-chicago)', fontSize: 16, fontWeight: 700 }}>
               Akhilesh Waghmare

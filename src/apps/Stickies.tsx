@@ -15,14 +15,13 @@ const COLORS: StickyColor[] = ['yellow', 'pink', 'blue', 'green', 'purple'];
  */
 export default function Stickies() {
   const windowId = useWindowId();
-  const windows = useWindowStore(s => s.windows);
   const closeWindow = useWindowStore(s => s.closeWindow);
   const openWindow = useWindowStore(s => s.openWindow);
   const setWindowTitle = useWindowStore(s => s.setWindowTitle);
 
-  const stickyId = windowId
-    ? (windows.find(w => w.id === windowId)?.params?.stickyId as string | undefined)
-    : undefined;
+  const stickyId = useWindowStore(s =>
+    windowId ? (s.windows.find(w => w.id === windowId)?.params?.stickyId as string | undefined) : undefined
+  );
 
   const sticky = useStickiesStore(s => (stickyId ? s.stickies[stickyId] : undefined));
   const updateSticky = useStickiesStore(s => s.update);
@@ -68,7 +67,6 @@ export default function Stickies() {
         openWindow('stickies', { windowKey: s.id, stickyId: s.id });
       },
       newDocumentLabel: 'New Sticky',
-      newDocumentShortcut: '⌘N',
     });
     return () => useWindowCommands.getState().clear(windowId);
   }, [windowId, stickyId, createSticky, openWindow]);

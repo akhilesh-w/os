@@ -98,7 +98,7 @@ export default function ControlPanels() {
               <PixelIcon
                 name={p.icon}
                 size={16}
-                style={sel ? { filter: 'invert(1)' } : undefined}
+                selected={sel}
               />
               <span>{p.name}</span>
             </button>
@@ -320,7 +320,7 @@ function AboutMacPanel() {
           paddingBottom: 8,
         }}
       >
-        <PixelIcon name="finder" size={40} />
+        <PixelIcon name="finder" size={32} />
         <div>
           <div style={{ fontSize: 16, fontWeight: 700 }}>os.akhileshw.xyz</div>
           <div style={{ fontSize: 11, color: 'var(--plat-700)' }}>

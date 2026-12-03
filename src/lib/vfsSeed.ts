@@ -1,39 +1,36 @@
-/// <reference types="vite/client" />
 import {
   HOME,
   emptyDir,
+  getNode,
   mkdir,
   writeFile,
-  type DirNode,
   type VFS,
 } from './vfs';
 
-const RAW_SRC = import.meta.glob('/src/**/*.{ts,tsx,css,svg}', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-}) as Record<string, string>;
-
-const RAW_ROOT = import.meta.glob(
-  [
-    '/README.md',
-    '/TASKS.md',
-    '/LICENSE',
-    '/brand.md',
-    '/package.json',
-    '/tsconfig.json',
-    '/tsconfig.node.json',
-    '/vite.config.ts',
-    '/tailwind.config.js',
-    '/postcss.config.js',
-    '/index.html',
-  ],
-  { query: '?raw', import: 'default', eager: true }
-) as Record<string, string>;
-
 const PROJECT_DIR = `${HOME}/site`;
 
-export const SEED_VERSION = 'v3-' + Object.keys({ ...RAW_SRC, ...RAW_ROOT }).length;
+declare const __VFS_SEED_COUNT__: number;
+
+// Counted at build time (vite.config.ts) so a stale stored VFS can be detected
+// without loading the seed data itself.
+export const SEED_VERSION =
+  'v3-' + (typeof __VFS_SEED_COUNT__ === 'number' ? __VFS_SEED_COUNT__ : 0);
+
+export type SeedFiles = Record<string, string>;
+
+export async function loadSeedFiles(): Promise<SeedFiles> {
+  const { RAW_SRC, RAW_ROOT } = await import('./vfsSeedData');
+  return { ...RAW_SRC, ...RAW_ROOT };
+}
+
+/** Adds repo files under ~/site, leaving any path the user already created untouched. */
+export function addSeedFiles(vfs: VFS, files: SeedFiles): void {
+  for (const [path, content] of Object.entries(files)) {
+    const abs = PROJECT_DIR + path;
+    if (getNode(vfs, abs)) continue;
+    placeFile(vfs, abs, content);
+  }
+}
 
 function placeFile(vfs: VFS, abs: string, content: string) {
   const segs = abs.split('/').filter(Boolean);
@@ -69,7 +66,7 @@ const BASH_PROFILE = `# ~/.bash_profile
 source ~/.bashrc
 `;
 
-export function buildSeedVFS(): VFS {
+export function buildSeedVFS(files: SeedFiles = {}): VFS {
   const vfs: VFS = {
     root: emptyDir(),
     cwd: PROJECT_DIR,
@@ -85,6 +82,7 @@ export function buildSeedVFS(): VFS {
   mkdir(vfs, '/etc', { parents: true });
   mkdir(vfs, '/tmp', { parents: true });
   mkdir(vfs, '/var/log', { parents: true });
+  mkdir(vfs, PROJECT_DIR, { parents: true });
 
   writeFile(vfs, `${HOME}/about.txt`, ABOUT_TXT);
   writeFile(vfs, `${HOME}/.bashrc`, BASHRC);
@@ -96,25 +94,12 @@ export function buildSeedVFS(): VFS {
     'Welcome to Macintosh.\nSystem 7.5.3 — bash 1.0 (akhilesh build)\n'
   );
 
-  for (const [path, content] of Object.entries(RAW_SRC)) {
-    placeFile(vfs, PROJECT_DIR + path, content);
-  }
-  for (const [path, content] of Object.entries(RAW_ROOT)) {
-    placeFile(vfs, PROJECT_DIR + path, content);
-  }
+  addSeedFiles(vfs, files);
 
   return vfs;
 }
 
 export function ensureCwdValid(vfs: VFS): void {
-  const segs = vfs.cwd.split('/').filter(Boolean);
-  let cur: DirNode = vfs.root;
-  for (const s of segs) {
-    const next = cur.children[s];
-    if (!next || next.type !== 'dir') {
-      vfs.cwd = HOME;
-      return;
-    }
-    cur = next;
-  }
+  if (getNode(vfs, vfs.cwd)?.type === 'dir') return;
+  vfs.cwd = getNode(vfs, HOME)?.type === 'dir' ? HOME : '/';
 }

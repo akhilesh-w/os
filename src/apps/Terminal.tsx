@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo, type KeyboardEvent } from 'react';
 import { loadVFS, saveVFS, clearStoredVFS, type VFS } from '../lib/vfs';
-import { buildSeedVFS, SEED_VERSION, ensureCwdValid } from '../lib/vfsSeed';
+import { addSeedFiles, buildSeedVFS, ensureCwdValid, loadSeedFiles, SEED_VERSION } from '../lib/vfsSeed';
 import { buildPrompt, complete, makeShell, runLine, type ShellState } from '../lib/shell';
 
 interface Block {
@@ -9,16 +9,22 @@ interface Block {
   output: string;
 }
 
-function bootShell(): ShellState {
+/** Returns the shell and whether ~/site still needs its seed files fetched. */
+function bootShell(): { shell: ShellState; needsSeed: boolean } {
   const stored = loadVFS(SEED_VERSION);
-  let vfs: VFS;
   if (stored) {
-    vfs = { root: stored.root, cwd: stored.cwd, home: '/Users/akhileshw' };
+    const vfs: VFS = { root: stored.root, cwd: stored.cwd, home: '/Users/akhileshw' };
     ensureCwdValid(vfs);
-  } else {
-    vfs = buildSeedVFS();
+    return { shell: makeShell(vfs), needsSeed: false };
   }
-  return makeShell(vfs);
+  return { shell: makeShell(buildSeedVFS()), needsSeed: true };
+}
+
+function seedInto(shell: ShellState) {
+  loadSeedFiles().then(files => {
+    addSeedFiles(shell.vfs, files);
+    saveVFS(shell.vfs, SEED_VERSION);
+  });
 }
 
 const BANNER = `Last login: ${new Date().toString().slice(0, 24)} on ttys000
@@ -28,8 +34,20 @@ Type \`help\` for built-ins, or \`ls\` to start exploring.
 
 export default function Terminal() {
   const shellRef = useRef<ShellState | null>(null);
-  if (shellRef.current === null) shellRef.current = bootShell();
+  const needsSeedRef = useRef(false);
+  if (shellRef.current === null) {
+    const boot = bootShell();
+    shellRef.current = boot.shell;
+    needsSeedRef.current = boot.needsSeed;
+  }
   const shell = shellRef.current;
+
+  useEffect(() => {
+    if (needsSeedRef.current) {
+      needsSeedRef.current = false;
+      seedInto(shell);
+    }
+  }, [shell]);
 
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [input, setInput] = useState('');
@@ -50,7 +68,29 @@ export default function Terminal() {
     inputRef.current?.focus();
   }, []);
 
-  const persist = () => saveVFS(shell.vfs, SEED_VERSION);
+  // Serializing the whole VFS (~400 kB) after every command stalls typing;
+  // coalesce saves and flush on close / tab hide.
+  const saveTimerRef = useRef(0);
+  const persist = () => {
+    window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = 0;
+      saveVFS(shell.vfs, SEED_VERSION);
+    }, 1000);
+  };
+  useEffect(() => {
+    const flush = () => {
+      if (!saveTimerRef.current) return;
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = 0;
+      saveVFS(shell.vfs, SEED_VERSION);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [shell]);
 
   const runCommand = (cmd: string) => {
     const promptStr = buildPrompt(shell);
@@ -60,17 +100,17 @@ export default function Terminal() {
     }
     let output = runLine(cmd, shell);
 
-    // Special-case: clear → wipe scrollback
-    if (output.includes('\x0c')) {
+    if (shell.clearRequested) {
+      shell.clearRequested = false;
       setBlocks([]);
       return;
     }
 
-    // Special-case: reset → reseed VFS
-    if (shell.env.__RESET__) {
-      delete shell.env.__RESET__;
+    if (shell.resetRequested) {
+      shell.resetRequested = false;
       clearStoredVFS();
       shell.vfs = buildSeedVFS();
+      seedInto(shell);
       output += 'Reseeded ~/site from build.\n';
     }
 
@@ -211,6 +251,7 @@ export default function Terminal() {
             spellCheck={false}
             autoComplete="off"
             autoCorrect="off"
+            autoCapitalize="none"
             style={{
               color: '#ffffff',
               fontFamily: 'var(--font-monaco)',

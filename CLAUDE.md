@@ -23,10 +23,10 @@ Anything you add must match this era. If you find yourself reaching for `backdro
 - **Vite 5** + **React 19** + **TypeScript** (strict)
 - **Tailwind CSS** for layout; CSS variables + inline `style={}` for platinum chrome details
 - **Zustand** for window state
-- **Framer Motion** for window open/close animations (fast, 120ms — Platinum was effectively instant)
+- **Plain CSS animations** (no animation library): `.win` / `.is-min` / `.is-exiting` in `index.css` — open/close 320ms, genie minimize 420ms. Overlays use `usePresence(open, ms)` (`src/lib/usePresence.ts`) to stay mounted through their exit animation.
 - **Fonts**: Pixelify Sans (UI), VT323 (mono) — self-hosted woff2 in `public/fonts/`, declared via `@font-face` in `index.css`, preloaded in `index.html`
 
-Scripts: `npm run dev`, `npm run build`, `npm run preview`.
+Scripts: `npm run dev`, `npm run build`, `npm run preview`, `npm test` (vitest + fast-check property tests in `tests/`).
 
 If `npm run dev` fails with `_lazy_load_nvm: command not found`, the user's shell config is recursive; use the direct nvm path: `/Users/<you>/.nvm/versions/node/<version>/bin/npm`.
 
@@ -54,7 +54,6 @@ Helper CSS classes in `src/index.css`:
 
 | Class | Effect |
 |---|---|
-| `.desktop-pattern` | Dithered 50% gray Bayer pattern |
 | `.chrome-outset` | Raised platinum bevel (buttons, dock) |
 | `.chrome-inset` | Pressed/sunken platinum bevel |
 | `.title-pinstripe` | Active window title bar with 6 horizontal lines |
@@ -71,7 +70,7 @@ Helper CSS classes in `src/index.css`:
 App.tsx
 ├── MenuBar         — top bar: rainbow Apple, app menu, time
 ├── Desktop         — dithered wallpaper, desktop icons (top-right), Window renderer
-│   └── Window      — platinum chrome (title bar + close/zoom/collapse), drag, AnimatePresence
+│   └── Window      — platinum chrome (title bar + close/zoom/collapse), drag (writes to the DOM, commits to the store on release), CSS exit animation
 │       └── <App>   — Finder / Terminal / About / Music
 └── Dock            — bottom dock; DockIcon per registered app
 ```
@@ -102,9 +101,17 @@ Single-click selects (selection-blue background + inverted icon), double-click o
 
 The Mac OS 8 "Launcher" control panel — a grid of chrome-outset tile buttons, one per app (filtered by `hideFromLauncher`). Includes a live "Find…" filter in the header. Opens from the dock, the Apple menu → Launcher, or programmatically with `openWindow('launcher')`. As new apps get added, they show up here without any further wiring; the dock stays curated.
 
-### PixelIcon (`src/components/PixelIcon.tsx`)
+### PixelIcon (`src/components/PixelIcon.tsx` + `icons32.ts`)
 
-Inline-SVG icon set drawn on a 16×16 grid. Uses `shape-rendering="crispEdges"` and `image-rendering: pixelated` so they stay sharp at any size. Current icons: `finder`, `terminal`, `about`, `music`, `controls`, `launcher`, `github`, `folder`, `document`, `trash`, `macHD`, `speaker`.
+Two icon sets, like classic Mac OS: a 16×16 1-bit **small** set (rect strings in `PixelIcon.tsx`) and a 32×32 Mac OS 8-style **color** set (`icons32.ts`, one row of palette keys per line, `'.'` = transparent). `PixelIcon` uses the large set whenever `size > 20`. Draw at integer scales only — `size` should be 16, 32 or 64. `selected` gives the Mac OS selection look (large icons darken, small ones invert). Every name must exist in both sets (enforced by `tests/icons.test.ts`). Current icons: `finder`, `terminal`, `about`, `music`, `video`, `controls`, `launcher`, `calculator`, `browser`, `sticky`, `github`, `folder` (+ `folder-music/-docs/-projects/-desktop`), `document`, `audio`, `trash`, `macHD`, `speaker`.
+
+### Notices (`src/components/Notifications.tsx` + `src/store/notificationStore.ts`)
+
+Floating windoid cards under the menu bar (top-right, left of the desktop icon column; full width on phones). `useNotificationStore.getState().notify({ id, title, icon, heading, body, actions })` — re-posting an id replaces it. They reuse the window chrome classes, so all themes style them. The first-visit welcome lives in `src/lib/welcome.ts` (shown once, flag `os.akhileshw.xyz:welcomed:v1`).
+
+### Window placement (`src/lib/placement.ts`)
+
+`placeWindow(n, w, h, vw, vh)` fits a new window to the viewport and cascades it through the middle of the free area between menu bar and dock (property-tested in `tests/placement.test.ts`).
 
 ### Sound (`src/lib/sounds.ts` + `src/store/soundStore.ts`)
 
@@ -167,7 +174,7 @@ To add a per-app menu later, the cleanest path is to extend `AppDefinition` with
 
 ```
 src/
-├── App.tsx               — root: MenuBar/Desktop/Dock + boot splash, screensaver idle timer, ⌘K/⌘Space Spotlight binding
+├── App.tsx               — root: MenuBar/Desktop/Dock + boot splash, ⌘K/⌘Space Spotlight binding
 ├── main.tsx              — ReactDOM root; applies persisted theme before first paint
 ├── index.css             — Tailwind directives + CSS variables + chrome helpers + per-theme overrides (data-theme selectors)
 ├── types/index.ts        — WindowState, AppDefinition, MenuItem
@@ -177,14 +184,15 @@ src/
 │   ├── wallpaperStore.ts     — active wallpaper (persisted)
 │   ├── soundStore.ts         — sound enabled + volume (persisted)
 │   ├── desktopStore.ts       — desktop icon positions (persisted)
-│   ├── screensaverStore.ts   — idle timeout, enabled, forceOn
 │   ├── spotlightStore.ts     — Spotlight open/close
 │   └── stickiesStore.ts      — sticky notes (persisted)
 ├── lib/
-│   ├── themes.ts             — theme registry: 5 themes, each with systemLabel, default wallpaper, sound profile
+│   ├── themes.ts             — theme registry: 5 themes, each with systemLabel, default wallpaper, resize mode (sounds key off the theme id)
 │   ├── sounds.ts             — Web Audio synth, per-theme sound recipes
 │   ├── windowCommands.ts     — per-window command registry (active app publishes menu commands)
-│   ├── vfs.ts / vfsSeed.ts   — Terminal's virtual filesystem, seeded from repo sources at build time
+│   ├── vfs.ts / vfsSeed.ts   — Terminal's virtual filesystem; repo sources live in vfsSeedData.ts, fetched only on first visit / `reset`
+│   ├── safe.ts               — null-prototype lookups + sanitized zustand `merge` for untrusted persisted state
+│   ├── calculator.ts / playlist.ts / fuzzyScore.ts — pure logic extracted from apps so it can be property-tested
 │   ├── shell.ts              — Terminal command interpreter
 │   ├── posts.ts / music.ts   — blog posts + iPod playlist data
 │   └── useIsMobile.ts        — matchMedia hook for the mobile layout
@@ -200,6 +208,8 @@ src/
 │   ├── TextEdit.tsx          — SimpleText-style Markdown blog reader
 │   ├── InternetExplorer.tsx  — iframe browser + Wayback Machine year selector
 │   ├── Calculator.tsx        — classic pocket calculator with operator state machine
+│   ├── Books.tsx + books/    — bookshelf: owner's picks (src/lib/books.ts PICKS) + public-domain classics read in-app from public/books/*.json (built by scripts/build-books.mjs)
+│   ├── PhotoBooth.tsx        — webcam booth: canvas era effects (src/lib/photoEffects.ts), countdown/flash/4-up strip, photos in IndexedDB (src/store/photosStore.ts), shown in Finder → Pictures
 │   └── Stickies.tsx          — multi-window sticky notes
 └── components/
     ├── MenuBar.tsx           — top bar with rainbow Apple + menus + clock + keyboard shortcuts
@@ -211,7 +221,6 @@ src/
     ├── DockIcon.tsx          — single dock button + tooltip + launch bounce
     ├── AppSwitcher.tsx       — ⌥Tab window switcher
     ├── Spotlight.tsx         — ⌘K/⌘Space fuzzy launcher overlay
-    ├── Screensaver.tsx       — starfield + floating clock idle overlay
     └── PixelIcon.tsx         — inline-SVG icon set on a 16×16 grid
 ```
 
@@ -227,18 +236,20 @@ src/
 
 ## Roadmap (`TASKS.md`)
 
-`TASKS.md` records what's shipped (tasks 1–22, all done) and the current **refinement backlog** (R1–R4: code-splitting, self-hosted fonts, theme-authentic resize, per-theme polish audits). The project is feature-complete by design — no new apps planned; the roadmap is refinement only. Confirm before starting a task you haven't been asked to do, and keep everything in the System 7 / Platinum era (with the four opt-in themes as the sanctioned exceptions).
+`TASKS.md` records what's shipped (tasks 1–22, all done) and the current **refinement backlog** (R1–R4: code-splitting, self-hosted fonts, theme-authentic resize, per-theme polish audits). No bulk app parity with ryOS: the owner hand-picks new apps one at a time (Books and Photo Booth were added 2026-12). Confirm before starting a task you haven't been asked to do, and keep everything in the System 7 / Platinum era (with the four opt-in themes as the sanctioned exceptions).
 
 ## Things to be careful about
 
+- **User-chosen keys** (filenames, shell vars/aliases, app/theme/wallpaper ids from storage) must never index a plain `{}` — `constructor`/`__proto__` resolve to Object.prototype. Use `indexById`/`hasOwn` from `lib/safe.ts`, or `Object.create(null)` (VFS dirs and shell `env`/`aliases` already are).
+- **Persisted stores** sanitize in their zustand `merge`, so old or tampered localStorage can't break invariants. Add the same when adding persisted fields.
+- **Window renders**: `Desktop` subscribes to window ids only and each `Window` selects its own entry; app bodies are memoized so chrome changes (drag, focus) never re-render apps. Don't subscribe components to the whole `windows` array.
 - **z-index**: `MenuBar` is `9999`, `Dock` is `9998`, windows are `10+`. Don't introduce other fixed layers without checking.
 - **Pointer capture**: Window dragging uses `setPointerCapture` so we don't need document-level listeners.
 - **External-URL "apps"** (like GitHub) have `defaultWidth: 0, defaultHeight: 0` — those values are never read because `openWindow` short-circuits to `window.open`.
-- **Strict mode + Framer Motion**: React 19 strict mode double-runs effects. `openWindow` is idempotent (existing-window check), so the auto-open in `App.tsx` works correctly under strict mode.
+- **Strict mode**: React 19 strict mode double-runs effects. `openWindow` is idempotent (existing-window check), so the auto-open in `App.tsx` works correctly under strict mode.
 - **Fonts are self-hosted** — woff2 files in `public/fonts/` (latin + latin-ext subsets), `@font-face` in `index.css`, latin files preloaded in `index.html`. Pixelify Sans is a variable font (weight 400–700 in one file). No CDN dependency.
 
 ## Out of scope right now
 
 - No git repository yet — `git init` when ready.
-- No tests yet. If we add them, vitest + jsdom is the natural fit.
 - No real Chicago/Geneva/Monaco fonts (we use Pixelify Sans + VT323 as substitutes). Can be swapped in by downloading e.g. ChicagoFLF and adding a `@font-face`.

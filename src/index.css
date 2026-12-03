@@ -107,9 +107,7 @@ input[type="range"]:not(:disabled) { cursor: ew-resize; }
 input[type="checkbox"]:not(:disabled),
 input[type="radio"]:not(:disabled) { cursor: pointer; }
 
-/* Draggable surfaces — title bars, desktop icons, dock items mid-drag.
-   The `.cursor-grab` and `.cursor-grabbing` classes can be applied
-   explicitly when a drag is in progress. */
+/* Draggable surfaces — title bars, desktop icons, dock items mid-drag. */
 .title-pinstripe,
 .title-inactive { cursor: grab; }
 .title-pinstripe:active,
@@ -142,21 +140,6 @@ input[type="radio"]:not(:disabled) { cursor: pointer; }
 }
 ::-webkit-scrollbar-corner {
   background: var(--plat-200);
-}
-
-/* ────────── Desktop pattern ─────────────────────────────────
-   Classic 50% gray dithered Bayer pattern. Each "pixel" is a
-   2×2 cell with two opposing fills — gives that signature
-   stippled platinum desktop. */
-.desktop-pattern {
-  background-color: #aaaaaa;
-  background-image:
-    linear-gradient(45deg, #888 25%, transparent 25%),
-    linear-gradient(-45deg, #888 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #888 75%),
-    linear-gradient(-45deg, transparent 75%, #888 75%);
-  background-size: 4px 4px;
-  background-position: 0 0, 0 2px, 2px -2px, -2px 0;
 }
 
 /* ────────── Platinum chrome ─────────────────────────────────
@@ -316,6 +299,118 @@ input[type="radio"]:not(:disabled) { cursor: pointer; }
     1px 1px 0 var(--plat-shadow);
 }
 
+/* Window open / close / genie-minimize. CSS uses the transition of the state
+   being entered: minimize gets 420ms ease-in-out, restore gets 320ms. The
+   standalone `scale` property keeps clear of any transform a theme sets. */
+.win {
+  animation: win-in 320ms cubic-bezier(0.18, 0.9, 0.3, 1);
+  transition:
+    scale 320ms cubic-bezier(0.18, 0.9, 0.3, 1),
+    opacity 320ms cubic-bezier(0.18, 0.9, 0.3, 1);
+}
+.win.is-min {
+  scale: 0.04;
+  opacity: 0;
+  transition-duration: 420ms;
+  transition-timing-function: cubic-bezier(0.45, 0, 0.2, 1);
+}
+.win.is-exiting {
+  animation: win-out 320ms cubic-bezier(0.18, 0.9, 0.3, 1) forwards;
+}
+@keyframes win-in { from { opacity: 0; scale: 0.96; } }
+@keyframes win-out { to { opacity: 0; scale: 0.94; } }
+
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes spot-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
+
+/* ────────── Finder: narrow windows (phones, or resized small) ── */
+.finder { container-type: inline-size; }
+.finder-loc-select {
+  display: none;
+  min-width: 0;
+  max-width: 50%;
+  height: 18px;
+  padding: 0 4px;
+  background: var(--plat-200);
+  font-family: var(--font-chicago);
+  font-size: 12px;
+  color: var(--plat-900);
+}
+@container (max-width: 480px) {
+  .finder-sidebar, .finder-loc-label { display: none; }
+  .finder-loc-select { display: block; }
+}
+
+/* ────────── Notices (windoid under the menu bar) ─────────── */
+.notice-stack {
+  position: fixed;
+  top: 30px;
+  right: 8px;
+  z-index: 9990;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(320px, calc(100vw - 16px));
+}
+/* Keep clear of the desktop icon column (hidden on phones). */
+@media (min-width: 768px) {
+  .notice-stack { right: 96px; }
+}
+@media (max-width: 767px) {
+  .notice-stack { left: 8px; width: auto; }
+}
+.notice {
+  background: var(--plat-white);
+  border: 1px solid var(--plat-900);
+  animation: notice-in 160ms cubic-bezier(0.18, 0.9, 0.3, 1);
+}
+@keyframes notice-in { from { opacity: 0; transform: translateX(12px); } }
+.notice-title {
+  position: relative;
+  height: 15px;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--plat-900);
+}
+.notice-title .pixel-box { width: 9px; height: 9px; }
+.notice-title-text {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 6px;
+  background: var(--plat-100);
+  font-family: var(--font-chicago);
+  font-size: 11px;
+  line-height: 13px;
+  white-space: nowrap;
+}
+.notice-body {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  background: var(--plat-100);
+  font-family: var(--font-geneva);
+  color: var(--plat-900);
+}
+.notice-heading { font-family: var(--font-chicago); font-size: 13px; font-weight: 700; margin-bottom: 3px; }
+.notice-text { font-size: 12px; line-height: 1.4; }
+.notice-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.notice-button {
+  background: var(--plat-200);
+  font-family: var(--font-chicago);
+  font-size: 12px;
+  padding: 1px 10px;
+  cursor: default;
+}
+.notice-button:active { background: var(--plat-300); }
+/* Windows themes put the close box on the right. */
+[data-theme="win98"] .notice-title.title-pinstripe > .window-controls:first-child,
+[data-theme="winxp"] .notice-title.title-pinstripe > .window-controls:first-child { margin-left: auto; }
+/* Mac OS default button: a heavy outline ring around the bevel. */
+.notice-button.is-default { outline: 2px solid var(--plat-900); outline-offset: 1px; }
+
 /* ────────── Dock ──────────────────────────────────────────── */
 .dock-bar {
   background: var(--plat-200);
@@ -396,6 +491,10 @@ input[type="radio"]:not(:disabled) { cursor: pointer; }
 .dock-icon-btn:focus-visible .dock-tooltip {
   opacity: 1;
 }
+/* Touch screens "hover" on tap, which left a tooltip stuck over the window. */
+@media (hover: none) {
+  .dock-tooltip { display: none; }
+}
 
 /* ────────── Menu bar item hover ───────────────────────────── */
 .menu-item {
@@ -448,14 +547,6 @@ input[type="radio"]:not(:disabled) { cursor: pointer; }
     transition-duration: 0ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-/* ────────── Misc ──────────────────────────────────────────── */
-.no-select { user-select: none; -webkit-user-select: none; }
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
 }
 
 /* ═══════════════════════════════════════════════════════════════════

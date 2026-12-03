@@ -30,8 +30,6 @@ export interface AppCommands {
   newDocument?: () => void;
   /** Label override for the "New" menu item — e.g. "New Sticky", "New Game". */
   newDocumentLabel?: string;
-  /** Keyboard shortcut hint shown after the New menu label. */
-  newDocumentShortcut?: string;
   /** Copy the current address bar / URL. */
   copyAddress?: () => void;
   /**

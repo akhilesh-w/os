@@ -11,7 +11,7 @@ interface AudioPipe {
 }
 
 function currentProfile() {
-  return getTheme(useThemeStore.getState().currentId).soundProfile;
+  return getTheme(useThemeStore.getState().currentId).id;
 }
 
 function ensure(): AudioPipe | null {
@@ -364,4 +364,45 @@ export function playStartup() {
   src.connect(filter).connect(gain).connect(out);
   src.start(now);
   src.stop(now + 0.1);
+}
+
+/**
+ * Camera shutter — two filtered noise clicks (blades open, blades close)
+ * over a soft mechanical thump. Used by Photo Booth on each capture.
+ */
+export function playShutter() {
+  const pipe = ensure();
+  if (!pipe) return;
+  const { ctx: c, master: out } = pipe;
+  const now = c.currentTime;
+  const bright = currentProfile() === 'aqua' || currentProfile() === 'winxp';
+
+  const click = (at: number, freq: number, peak: number, len: number) => {
+    const buf = c.createBuffer(1, Math.ceil(c.sampleRate * len), c.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = freq;
+    bp.Q.value = 1.4;
+    const g = c.createGain();
+    g.gain.value = peak;
+    src.connect(bp).connect(g).connect(out);
+    src.start(at);
+  };
+  click(now, bright ? 4200 : 3200, 0.5, 0.035);
+  click(now + 0.075, bright ? 3000 : 2300, 0.38, 0.05);
+
+  const thump = c.createOscillator();
+  const tg = c.createGain();
+  thump.type = 'sine';
+  thump.frequency.setValueAtTime(180, now);
+  thump.frequency.exponentialRampToValueAtTime(70, now + 0.06);
+  tg.gain.setValueAtTime(0.12, now);
+  tg.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+  thump.connect(tg).connect(out);
+  thump.start(now);
+  thump.stop(now + 0.1);
 }

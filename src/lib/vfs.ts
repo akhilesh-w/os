@@ -22,8 +22,14 @@ export const HOME = '/Users/akhileshw';
 
 const now = () => Date.now();
 
+// Null-prototype children so filenames like `constructor` or `__proto__` are
+// ordinary entries instead of hitting (or overwriting) Object.prototype.
+function childMap(): Record<string, FSNode> {
+  return Object.create(null);
+}
+
 export function emptyDir(): DirNode {
-  return { type: 'dir', children: {}, mtime: now() };
+  return { type: 'dir', children: childMap(), mtime: now() };
 }
 
 export function makeFile(content: string): FileNode {
@@ -183,11 +189,17 @@ export function rm(vfs: VFS, abs: string, opts: { recursive?: boolean; force?: b
   p.mtime = now();
 }
 
-export function listDir(vfs: VFS, abs: string): string[] {
-  const n = getNode(vfs, abs);
-  if (!n) throw new VfsError('ENOENT', `${abs}: No such file or directory`);
-  if (n.type !== 'dir') throw new VfsError('ENOTDIR', `${abs}: Not a directory`);
-  return Object.keys(n.children).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+/** Where `src` lands for cp/mv (inside `dst` if it's a dir); rejects a dir landing inside itself. */
+function transferTarget(vfs: VFS, n: FSNode, src: string, dst: string, verb: string): string {
+  const dstNode = getNode(vfs, dst);
+  const target = normalize(dstNode && dstNode.type === 'dir' ? dst + '/' + basename(src) : dst);
+  if (n.type === 'dir') {
+    const s = normalize(src);
+    if (s === '/' || target === s || target.startsWith(s + '/')) {
+      throw new VfsError('EINVAL', `cannot ${verb} '${src}' into itself`);
+    }
+  }
+  return target;
 }
 
 export function copy(vfs: VFS, src: string, dst: string, opts: { recursive?: boolean } = {}): void {
@@ -196,10 +208,7 @@ export function copy(vfs: VFS, src: string, dst: string, opts: { recursive?: boo
   if (n.type === 'dir' && !opts.recursive) {
     throw new VfsError('EISDIR', `${src}: is a directory (not copied)`);
   }
-  const dstNode = getNode(vfs, dst);
-  const target = dstNode && dstNode.type === 'dir'
-    ? normalize(dst + '/' + basename(src))
-    : dst;
+  const target = transferTarget(vfs, n, src, dst, 'copy');
   if (n.type === 'file') {
     writeFile(vfs, target, n.content);
     return;
@@ -213,10 +222,7 @@ export function copy(vfs: VFS, src: string, dst: string, opts: { recursive?: boo
 export function move(vfs: VFS, src: string, dst: string): void {
   const n = getNode(vfs, src);
   if (!n) throw new VfsError('ENOENT', `${src}: No such file or directory`);
-  const dstNode = getNode(vfs, dst);
-  const target = dstNode && dstNode.type === 'dir'
-    ? normalize(dst + '/' + basename(src))
-    : dst;
+  const target = transferTarget(vfs, n, src, dst, 'move');
   const targetParent = dirname(target);
   const tp = getNode(vfs, targetParent);
   if (!tp || tp.type !== 'dir') {
@@ -262,11 +268,31 @@ export function loadVFS(seedVersion: string): { root: DirNode; cwd: string } | n
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const obj = JSON.parse(raw);
-    if (obj && obj.root && obj.root.type === 'dir' && typeof obj.cwd === 'string') {
-      return { root: obj.root, cwd: obj.cwd };
+    const root = obj && reviveNode(obj.root);
+    if (root && root.type === 'dir' && typeof obj.cwd === 'string' && obj.cwd.startsWith('/')) {
+      return { root, cwd: normalize(obj.cwd) };
     }
   } catch {}
   return null;
+}
+
+/** Rebuilds a parsed tree with null-prototype children, or null if any node is malformed. */
+function reviveNode(raw: unknown): FSNode | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as { type?: unknown; content?: unknown; children?: unknown; mtime?: unknown };
+  const mtime = typeof o.mtime === 'number' ? o.mtime : 0;
+  if (o.type === 'file') {
+    return typeof o.content === 'string' ? { type: 'file', content: o.content, mtime } : null;
+  }
+  if (o.type !== 'dir' || !o.children || typeof o.children !== 'object') return null;
+  const children = childMap();
+  for (const [name, child] of Object.entries(o.children)) {
+    if (!name || name === '.' || name === '..' || name.includes('/')) return null;
+    const c = reviveNode(child);
+    if (!c) return null;
+    children[name] = c;
+  }
+  return { type: 'dir', children, mtime };
 }
 
 export function clearStoredVFS(): void {

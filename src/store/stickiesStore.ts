@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { hasOwn, isRecord, sanitizedMerge } from '../lib/safe';
 
 export type StickyColor = 'yellow' | 'pink' | 'blue' | 'green' | 'purple';
 
@@ -59,22 +60,21 @@ export const useStickiesStore = create<StickiesStore>()(
 
       update: (id, content) => {
         set(state => {
-          const cur = state.stickies[id];
-          if (!cur) return state;
-          return { stickies: { ...state.stickies, [id]: { ...cur, content } } };
+          if (!hasOwn(state.stickies, id)) return state;
+          return { stickies: { ...state.stickies, [id]: { ...state.stickies[id], content } } };
         });
       },
 
       setColor: (id, color) => {
         set(state => {
-          const cur = state.stickies[id];
-          if (!cur) return state;
-          return { stickies: { ...state.stickies, [id]: { ...cur, color } } };
+          if (!hasOwn(state.stickies, id)) return state;
+          return { stickies: { ...state.stickies, [id]: { ...state.stickies[id], color } } };
         });
       },
 
       remove: (id) => {
         set(state => {
+          if (!hasOwn(state.stickies, id)) return state;
           const { [id]: _gone, ...rest } = state.stickies;
           return {
             stickies: rest,
@@ -88,7 +88,22 @@ export const useStickiesStore = create<StickiesStore>()(
         return order.map(id => stickies[id]).filter(Boolean);
       },
     }),
-    { name: 'os.akhileshw.xyz:stickies:v1' }
+    {
+      name: 'os.akhileshw.xyz:stickies:v1',
+      merge: sanitizedMerge<StickiesStore>(p => {
+        const stickies: Record<string, Sticky> = {};
+        const order: string[] = [];
+        const raw = isRecord(p.stickies) ? p.stickies : {};
+        for (const id of Array.isArray(p.order) ? p.order : []) {
+          const s = typeof id === 'string' && hasOwn(raw, id) ? raw[id] : null;
+          if (stickies[id as string] || !isRecord(s) || typeof s.content !== 'string') continue;
+          const color = COLORS.includes(s.color as StickyColor) ? (s.color as StickyColor) : 'yellow';
+          stickies[id as string] = { id: id as string, content: s.content, color, createdAt: Number(s.createdAt) || 0 };
+          order.push(id as string);
+        }
+        return { stickies, order };
+      }),
+    }
   )
 );
 

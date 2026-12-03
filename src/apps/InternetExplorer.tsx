@@ -99,6 +99,9 @@ export default function InternetExplorer() {
 
   const [persisted, setPersisted] = useState<PersistedIEState>(() => loadState());
   const current = persisted.history[persisted.pos] ?? { url: HOME_URL, year: null };
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const reloadRef = useRef<() => void>(() => {});
 
   const [addressInput, setAddressInput] = useState(
     current.url === HOME_URL ? '' : current.url
@@ -132,6 +135,12 @@ export default function InternetExplorer() {
   const navigateTo = useCallback(
     (url: string, year: number | null) => {
       const normalized = normalizeInput(url);
+      // Same page again is a refresh. (Setting loading here without a new
+      // iframe src left "Loading…" up forever, since onLoad never fired.)
+      if (normalized === currentRef.current.url && year === currentRef.current.year) {
+        reloadRef.current();
+        return;
+      }
       setPersisted(prev => {
         // Drop forward history when navigating from middle of stack.
         const truncated = prev.history.slice(0, prev.pos + 1);
@@ -143,9 +152,6 @@ export default function InternetExplorer() {
         const nextHistory = [...truncated, { url: normalized, year }];
         return { history: nextHistory, pos: nextHistory.length - 1 };
       });
-      // Trigger reload-warning timer even when URL didn't change.
-      setIsLoading(normalized !== HOME_URL);
-      setShowFrameWarning(false);
     },
     []
   );
@@ -158,7 +164,6 @@ export default function InternetExplorer() {
       newDocument: () =>
         openIE('internet-explorer', { windowKey: `ie-${Date.now()}` }),
       newDocumentLabel: 'New Internet Window',
-      newDocumentShortcut: '⌘N',
       copyAddress:
         current.url === HOME_URL
           ? undefined
@@ -192,6 +197,7 @@ export default function InternetExplorer() {
       setShowFrameWarning(false);
     }
   };
+  reloadRef.current = reload;
 
   // Typing a fresh URL means "take me to the live site" — reset the year.
   // Time travel only engages via the dropdown or the era bookmarks.
@@ -551,7 +557,7 @@ function HomePage({ onPick }: { onPick: (url: string) => void }) {
     >
       <div style={{ maxWidth: 520, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <PixelIcon name="browser" size={36} />
+          <PixelIcon name="browser" size={32} />
           <div>
             <div style={{ fontSize: 20, fontFamily: 'var(--font-chicago)', fontWeight: 700 }}>
               Internet Explorer

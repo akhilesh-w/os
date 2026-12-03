@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { isRecord, sanitizedMerge } from '../lib/safe';
 
 export interface Video {
   /** YouTube video id (the 11-char code). */
@@ -56,7 +57,7 @@ interface VideosStore {
 
 export const useVideosStore = create<VideosStore>()(
   persist(
-    (set, get) => ({
+    set => ({
       videos: DEFAULT_VIDEOS,
       currentIndex: 0,
       shuffle: false,
@@ -86,23 +87,27 @@ export const useVideosStore = create<VideosStore>()(
     // v2: default library swapped from Apple-history to akhileshw.xyz's
     // Logs videos — the key bump drops any persisted v1 library so the new
     // defaults actually appear for returning visitors.
-    { name: 'os.akhileshw.xyz:videos:v2' }
+    {
+      name: 'os.akhileshw.xyz:videos:v2',
+      merge: sanitizedMerge<VideosStore>(p => {
+        const seen = new Set<string>();
+        const videos: Video[] = [];
+        for (const v of Array.isArray(p.videos) ? p.videos : []) {
+          if (!isRecord(v) || typeof v.id !== 'string' || typeof v.title !== 'string' || seen.has(v.id)) continue;
+          seen.add(v.id);
+          videos.push({ id: v.id, title: v.title, ...(typeof v.artist === 'string' ? { artist: v.artist } : {}) });
+        }
+        const list = Array.isArray(p.videos) ? videos : DEFAULT_VIDEOS;
+        const i = Number.isInteger(p.currentIndex) ? (p.currentIndex as number) : 0;
+        return {
+          videos: list,
+          currentIndex: Math.max(0, Math.min(i, list.length - 1)),
+          ...(typeof p.shuffle === 'boolean' ? { shuffle: p.shuffle } : {}),
+          ...(typeof p.repeat === 'boolean' ? { repeat: p.repeat } : {}),
+        };
+      }),
+    }
   )
 );
 
-/** Pick the next index honoring shuffle/repeat; -1 means stop. */
-export function nextIndex(
-  current: number,
-  count: number,
-  shuffle: boolean,
-  repeat: boolean
-): number {
-  if (count <= 0) return -1;
-  if (shuffle && count > 1) {
-    let n = current;
-    while (n === current) n = Math.floor(Math.random() * count);
-    return n;
-  }
-  if (current + 1 < count) return current + 1;
-  return repeat ? 0 : -1;
-}
+export { nextIndex } from '../lib/playlist';

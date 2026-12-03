@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { getTheme, type ThemeId } from '../lib/themes';
 import { useWallpaperStore } from './wallpaperStore';
+import { sanitizedMerge } from '../lib/safe';
 
 interface ThemeStore {
   currentId: ThemeId;
@@ -22,6 +23,10 @@ export const useThemeStore = create<ThemeStore>()(
         useWallpaperStore.getState().setCurrent(theme.defaultWallpaperId);
       },
     }),
-    { name: 'os.akhileshw.xyz:theme:v1' }
+    {
+      name: 'os.akhileshw.xyz:theme:v1',
+      // Obsolete ids from earlier builds (e.g. System 7) fall back to Platinum.
+      merge: sanitizedMerge<ThemeStore>(p => ({ currentId: getTheme(String(p.currentId)).id })),
+    }
   )
 );

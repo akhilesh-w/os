@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { useWindowStore } from '../store/windowStore';
 import { APPS_BY_ID } from '../apps/registry';
 import PixelIcon from './PixelIcon';
+import { usePresence } from '../lib/usePresence';
 
 /**
  * Classic ⌘+Tab app switcher. Hold ⌘ (or ⌥ — browsers can't intercept the
@@ -94,17 +94,12 @@ export default function AppSwitcher() {
     }
   }, [windows, snapshot, open]);
 
+  const { mounted, closing } = usePresence(open, 100);
+  if (!mounted) return null;
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          key="app-switcher"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.1 }}
+        <div
           className="fixed inset-0 pointer-events-none"
-          style={{ zIndex: 10500 }}
+          style={{ zIndex: 10500, animation: closing ? 'fade-out 100ms forwards' : 'fade-in 100ms' }}
         >
           <div
             className="chrome-outset window-shadow"
@@ -143,7 +138,7 @@ export default function AppSwitcher() {
                       color: sel ? 'var(--plat-select-fg)' : 'var(--plat-900)',
                     }}
                   >
-                    <PixelIcon name={app.icon} size={40} />
+                    <PixelIcon name={app.icon} size={32} />
                   </div>
                 );
               })}
@@ -164,8 +159,6 @@ export default function AppSwitcher() {
               })()}
             </div>
           </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        </div>
   );
 }

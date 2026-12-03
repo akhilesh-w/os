@@ -23,3 +23,6 @@ pnpm-debug.log*
 
 # Claude Code local-only settings
 .claude/settings.local.json
+
+# TypeScript incremental build info
+*.tsbuildinfo
